@@ -38,4 +38,4 @@ jobs:
           node-version: "24"
 
       - name: Run tests
-        run: node --test .github/actions/sync-project-status/tests/
+        run: node --test ".github/actions/sync-project-status/tests/*.test.js"
