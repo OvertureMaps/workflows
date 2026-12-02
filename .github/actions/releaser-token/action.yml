@@ -3,7 +3,7 @@ description: >
   Mints a short-lived GitHub App installation token. Defaults target the
   overture-releaser app; override inputs to use any app. Assumes an IAM role via OIDC, fetches the
   app PEM from AWS Secrets Manager, creates the token with actions/create-github-app-token, then clears
-  the PEM from $GITHUB_ENV. Callers need `id-token: write` and `contents: read`.
+  the PEM and the AWS credentials from $GITHUB_ENV. Callers need `id-token: write` and `contents: read`.
 
 inputs:
   permission-contents:
@@ -29,10 +29,10 @@ inputs:
   clear-aws-credentials:
     description: >
       Also clear the AWS credentials exported by the role assumption from
-      $GITHUB_ENV, including when the token step fails. Set to "true" when later
-      steps run third-party code that should not hold them.
+      $GITHUB_ENV, including when the token step fails. Set to "false" only when
+      later steps need the assumed role's AWS session.
     required: false
-    default: "false"
+    default: "true"
   clear-pem:
     description: >
       Clear APP_PEM from $GITHUB_ENV after the token step, including

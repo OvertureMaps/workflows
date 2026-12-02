@@ -1,6 +1,6 @@
 # Releaser app token <!-- omit in toc -->
 
-A composite GitHub Action that mints a short-lived installation token for a GitHub App (defaults to overture-releaser; override inputs for any other app): assume an IAM role via OIDC, fetch the app PEM from AWS Secrets Manager, create the token, then clear the PEM.
+A composite GitHub Action that mints a short-lived installation token for a GitHub App (defaults to overture-releaser; override inputs for any other app): assume an IAM role via OIDC, fetch the app PEM from AWS Secrets Manager, create the token, then clear the PEM and the AWS credentials.
 
 - [How-to guides](#how-to-guides)
 - [Reference](#reference)
@@ -56,6 +56,14 @@ The PEM is exposed to later steps as `APP_PEM` until cleared.
 
 Set `clear-pem: "false"` to leave `APP_PEM` in `$GITHUB_ENV`.
 
+### Keep the AWS credentials in the environment
+
+The action clears `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` by default. Set `clear-aws-credentials: "false"` only when later steps need the assumed role's session. Prefer a separate `aws-actions/configure-aws-credentials` step with a role scoped to that work.
+
+### Upgrade to v2
+
+v2.0.0 changes the default of `clear-aws-credentials` from `false` to `true`. Consumers whose later steps call AWS with the session from this action must either set `clear-aws-credentials: "false"` or assume their own role in a later step (steps that already assume their own role, such as `setup-codeartifact`, are unaffected). Consumers that already set `clear-aws-credentials: "true"` can drop the input.
+
 ### Receive updates via Dependabot
 
 Pin by SHA with a version comment and group this repo's bumps:
@@ -87,7 +95,7 @@ A floating `@vN` tag is possible only with branch protection and release-only re
 | `permission-workflows` | _(omitted)_ | Permission level for `workflows` |
 | `permission-actions` | _(omitted)_ | Permission level for `actions` |
 | `permission-issues` | _(omitted)_ | Permission level for `issues` |
-| `clear-aws-credentials` | `false` | Also clear `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` (runs on failure too) |
+| `clear-aws-credentials` | `true` | Also clear `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` (runs on failure too) |
 
 Pass `permission-contents: ""` to omit the `contents` scope, but set at least one other `permission-*` input: the action fails if none is set, because an empty set would grant the token every permission of the app installation.
 
@@ -99,4 +107,4 @@ Caller permissions required: `id-token: write`, `contents: read`.
 
 ## Explanation
 
-Composite actions cannot grant permissions, so the calling job must declare them. The PEM is exported by `aws-secretsmanager-get-secrets` to `$GITHUB_ENV`; the final step blanks it with `if: always()` so a failed token step does not leave it for later steps. AWS credentials exported by `configure-aws-credentials` stay in the job unless `clear-aws-credentials` is `true`. The `secrets-outside-env` zizmor suppression is justified once here: the PEM is intentionally read from the environment.
+Composite actions cannot grant permissions, so the calling job must declare them. The PEM is exported by `aws-secretsmanager-get-secrets` to `$GITHUB_ENV`; the final step blanks it with `if: always()` so a failed token step does not leave it for later steps. AWS credentials exported by `configure-aws-credentials` are blanked the same way by default, so later steps cannot reuse the session to read the secret again; set `clear-aws-credentials` to `false` to keep them. The `secrets-outside-env` zizmor suppression is justified once here: the PEM is intentionally read from the environment.
