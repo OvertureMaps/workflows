@@ -32,7 +32,8 @@ Each run has two phases.
 - If statuses differ, the most recently updated `Status` wins (based on the
   field value's `updatedAt`) and is copied to the other projects
 - Status option names are matched case-insensitively, so `In Progress` and
-  `In progress` count as already in sync
+  `In progress` count as already in sync. `Blocked` and `Needs Input` are
+  treated as the same status, because places-surge still uses `Blocked`
 - A status set in only one project propagates to projects where it's unset
 - Archived items, items in only one project, and items with no status
   anywhere are ignored

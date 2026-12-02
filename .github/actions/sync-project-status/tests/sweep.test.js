@@ -124,6 +124,39 @@ test('sync copies the newest Status and matches option names case-insensitively'
   assert.equal(changes[0].optionId, 'opt-ip');
 });
 
+test('sync treats Blocked and Needs Input as the same Status in both directions', () => {
+  const NEEDS_INPUT = { id: 'opt-ni', name: 'Needs Input' };
+  const BLOCKED = { id: 'opt-bl', name: 'Blocked' };
+  const newer = (status) => {
+    const i = item('I1', status);
+    i.fieldValueByName.updatedAt = '2026-02-01T00:00:00Z';
+    return i;
+  };
+
+  // Blocked in 78 reaches 84 as Needs Input.
+  let { changes, skipped } = buildPlan([
+    project(84, [item('I1', 'Backlog')], [BACKLOG, NEEDS_INPUT]),
+    project(78, [newer('Blocked')], [BACKLOG, BLOCKED]),
+  ]);
+  assert.equal(skipped.length, 0);
+  assert.equal(changes[0].optionId, 'opt-ni');
+
+  // Needs Input in 84 reaches 78 as Blocked.
+  ({ changes, skipped } = buildPlan([
+    project(84, [newer('Needs Input')], [BACKLOG, NEEDS_INPUT]),
+    project(78, [item('I1', 'Backlog')], [BACKLOG, BLOCKED]),
+  ]));
+  assert.equal(skipped.length, 0);
+  assert.equal(changes[0].optionId, 'opt-bl');
+
+  // Already equivalent: no change.
+  ({ changes, skipped } = buildPlan([
+    project(84, [newer('Needs Input')], [BACKLOG, NEEDS_INPUT]),
+    project(78, [item('I1', 'Blocked')], [BACKLOG, BLOCKED]),
+  ]));
+  assert.equal(changes.length + skipped.length, 0);
+});
+
 test('sync skips a mismatch with no matching option in the target project', () => {
   const older = item('I1', 'Backlog');
   const newer = item('I1', 'Blocked');
