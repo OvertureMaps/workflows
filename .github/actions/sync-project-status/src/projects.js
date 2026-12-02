@@ -20,8 +20,9 @@ const PROJECT_QUERY = `
             id
             isArchived
             content {
-              ... on Issue { id number repository { nameWithOwner } }
-              ... on PullRequest { id number repository { nameWithOwner } }
+              __typename
+              ... on Issue { id number state repository { nameWithOwner isPrivate } }
+              ... on PullRequest { id number repository { nameWithOwner isPrivate } }
             }
             fieldValueByName(name: "Status") {
               ... on ProjectV2ItemFieldSingleSelectValue {
@@ -46,13 +47,38 @@ const UPDATE_STATUS_MUTATION = `
     }) { clientMutationId }
   }`;
 
+const ADD_ITEM_MUTATION = `
+  mutation($projectId: ID!, $contentId: ID!) {
+    addProjectV2ItemById(input: { projectId: $projectId, contentId: $contentId }) {
+      item { id }
+    }
+  }`;
+
+const ISSUE_STATUSES_QUERY = `
+  query($contentId: ID!) {
+    node(id: $contentId) {
+      ... on Issue {
+        projectItems(first: 20) {
+          nodes {
+            project { number }
+            fieldValueByName(name: "Status") {
+              ... on ProjectV2ItemFieldSingleSelectValue { name }
+            }
+          }
+        }
+      }
+    }
+  }`;
+
 // Fetches a project's Status field and all non-archived issue/PR items with
 // their current Status value and when it was last set. Items from repos
-// outside the org are dropped so the sync never writes to them.
+// outside the org are dropped so the sync never writes to them. Archived
+// items are excluded from the sync but their content IDs are kept in
+// archivedContentIds so membership checks don't re-add them.
 async function fetchProject(github, org, number) {
   const prefix = `${org.toLowerCase()}/`;
   const inOrg = (n) => n.content.repository.nameWithOwner.toLowerCase().startsWith(prefix);
-  const project = { number, items: [] };
+  const project = { number, items: [], archivedContentIds: new Set() };
   let cursor = null;
   do {
     const result = await github.graphql(PROJECT_QUERY, { org, number, cursor });
@@ -60,7 +86,11 @@ async function fetchProject(github, org, number) {
     project.id = p.id;
     project.title = p.title;
     project.statusField = p.field;
-    project.items.push(...p.items.nodes.filter((n) => n && !n.isArchived && n.content?.id && inOrg(n)));
+    for (const n of p.items.nodes) {
+      if (!n || !n.content?.id || !inOrg(n)) continue;
+      if (n.isArchived) project.archivedContentIds.add(n.content.id);
+      else project.items.push(n);
+    }
     cursor = p.items.pageInfo.hasNextPage ? p.items.pageInfo.endCursor : null;
   } while (cursor);
   return project;
@@ -76,4 +106,19 @@ async function applyChange(github, change) {
   });
 }
 
-module.exports = { fetchProject, applyChange };
+// Adds an issue to a project and returns the new item's ID.
+async function addItem(github, projectId, contentId) {
+  const result = await github.graphql(ADD_ITEM_MUTATION, { projectId, contentId });
+  return result.addProjectV2ItemById.item.id;
+}
+
+// True when the issue has a Status in any of the given projects. Re-read right
+// before a Triage write so a Status set since the projects were fetched, in
+// this project or another, is never overwritten or outranked by Triage.
+async function hasAnyStatus(github, contentId, projectNumbers) {
+  const result = await github.graphql(ISSUE_STATUSES_QUERY, { contentId });
+  const nodes = result.node?.projectItems?.nodes ?? [];
+  return nodes.some((n) => projectNumbers.includes(n.project.number) && n.fieldValueByName?.name);
+}
+
+module.exports = { fetchProject, applyChange, addItem, hasAnyStatus };

@@ -2,6 +2,16 @@
 // needed to bring shared items in sync. No IO here, so it's unit-testable.
 'use strict';
 
+// Status names that mean the same thing in different projects. Blocked was
+// replaced by Needs Input in most projects; places-surge still uses Blocked.
+const STATUS_ALIASES = { blocked: 'needs input' };
+
+// Canonical form for comparing Status names: lowercase, aliases collapsed.
+function canonicalStatus(name) {
+  const lower = name.toLowerCase();
+  return STATUS_ALIASES[lower] ?? lower;
+}
+
 // Groups project items by their issue/PR node ID.
 function groupByContent(projects) {
   const byContent = new Map();
@@ -47,13 +57,16 @@ function buildPlan(projects) {
     for (const target of items) {
       if (target === source) continue;
       const current = target.item.fieldValueByName?.name;
-      if (current?.toLowerCase() === sourceStatus.toLowerCase()) continue;
+      if (current && canonicalStatus(current) === canonicalStatus(sourceStatus)) continue;
 
       const option = target.project.statusField.options.find(
-        (o) => o.name.toLowerCase() === sourceStatus.toLowerCase()
+        (o) => canonicalStatus(o.name) === canonicalStatus(sourceStatus)
       );
       const base = {
         ref,
+        repo: content.repository.nameWithOwner,
+        number: content.number,
+        isPrivate: content.repository.isPrivate,
         projectTitle: target.project.title,
         sourceTitle: source.project.title,
         currentStatus: current ?? null,

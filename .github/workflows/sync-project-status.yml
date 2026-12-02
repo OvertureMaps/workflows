@@ -1,7 +1,10 @@
 ---
 # Keeps the Status field in sync for issues that belong to more than one
 # Overture ProjectV2 (currently Overture #84, places-surge #78,
-# CloudDevOps #54, and Road to schema v2.0.0 and extensions #85).
+# CloudDevOps #54, and Road to schema v2.0.0 and extensions #85), and first
+# sweeps open issues from every in-scope org repo into #84 with Status
+# Triage. Repos marked with the exclude_from_project_management org custom
+# property (applied by omf-github-terraform) are out of scope.
 #
 # ProjectsV2 has no workflow trigger for field edits, so this runs as a
 # scheduled batch job. Sync logic lives in .github/actions/sync-project-status;
@@ -15,7 +18,7 @@ name: Sync Project Status
 
 on:
   schedule:
-    - cron: "17 */3 * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
