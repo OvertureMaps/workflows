@@ -7,7 +7,7 @@
 #
 # Designed to run as a GitHub Ruleset required workflow.
 #
-name: Overture PR Checks (v2)
+name: Overture PR Checks
 
 on: # zizmor: ignore[concurrency-limits]
   pull_request_target: # zizmor: ignore[dangerous-triggers]
