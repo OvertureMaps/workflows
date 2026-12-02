@@ -1,15 +1,33 @@
 # Sync Project Status
 
-A composite GitHub Action that keeps the `Status` field in sync for issues
-belonging to more than one org-level ProjectV2.
+A composite GitHub Action that sweeps open issues from every in-scope org repo
+into an org-level ProjectV2 with Status `Triage`, then keeps the `Status`
+field in sync for issues belonging to more than one org-level ProjectV2.
 
 ## Explanation
 
 ### What it does
 
-ProjectsV2 has no workflow trigger for field edits, so this runs as a
-scheduled batch job. For each issue (or PR) that is an item in two or more of
-the configured projects:
+Each run has two phases.
+
+1. Sweep. Lists open issues in every non-archived repo that the
+   `exclude_from_project_management` org custom property doesn't mark as
+   excluded, paging per repo.
+   - Issues missing from the sweep project (`sweepProject`, default 84) are
+     added and given Status `Triage`
+   - Items with a blank Status in a `triageProjects` project (default
+     84, 54, 85) are set to `Triage`. Places-surge (78) is never written
+   - Pull requests are never set to `Triage`
+   - Issues that already have a Status in any project are left alone, so
+     `Triage` never outranks a real status in the sync below
+   - Each item's Status is re-read right before the write, and an item that
+     gained a Status since the fetch is left unchanged
+   - A failure on one issue is logged and the run continues
+   - The run fails if the custom property isn't defined, so an unapplied
+     definition can't put excluded repos in scope
+2. Sync. ProjectsV2 has no workflow trigger for field edits, so this runs as
+   a scheduled batch job. For each issue (or PR) that is an item in two or
+   more of the configured projects:
 
 - If statuses differ, the most recently updated `Status` wins (based on the
   field value's `updatedAt`) and is copied to the other projects
@@ -29,7 +47,7 @@ The GraphQL/IO code lives in `src/projects.js`; the planning logic in
 The default `GITHUB_TOKEN` cannot read or write org-level ProjectsV2. This
 action mints an installation token from a dedicated GitHub App, which needs:
 
-- Organization permissions: Projects read & write
+- Organization permissions: Projects read & write, Custom properties read
 - Repository permissions: Issues read, Pull requests read
 
 ## How-to guides
@@ -44,7 +62,7 @@ GitHub App are managed in `omf-github-terraform`.
 ```yaml
 on:
   schedule:
-    - cron: "17 */3 * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -101,6 +119,15 @@ Trigger the workflow manually with `dry_run` checked, or pass
   schema v2.0.0 and extensions).
 - `dryRun` (optional): `"true"` to log intended changes without applying
   them. Defaults to `"false"`.
+- `excludeProperty` (optional): Name of the org custom property that marks a
+  repo as excluded from the sweep. Defaults to
+  `exclude_from_project_management`.
+- `sweepProject` (optional): Project number the sweep adds issues to.
+  Defaults to `84`. Must be in `projectNumbers`.
+- `triageProjects` (optional): Comma-separated project numbers whose blank
+  Status defaults to `Triage`. Defaults to `84,54,85`. Must be a subset of
+  `projectNumbers`; projects without a `Triage` option are skipped with a
+  warning.
 
 ### Outputs
 

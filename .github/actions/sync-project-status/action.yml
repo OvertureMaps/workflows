@@ -1,10 +1,12 @@
 ---
 name: Sync Project Status
 description: >
-  Keeps the Status field in sync for issues that belong to more than one
-  org-level ProjectV2. For each issue in multiple projects with mismatched
-  statuses, the most recently updated Status wins and is copied to the
-  others. Option names are matched case-insensitively.
+  Sweeps open issues from every in-scope org repo into an org-level
+  ProjectV2 and defaults blank Status to Triage, then keeps the Status field
+  in sync for issues that belong to more than one project. For each issue in
+  multiple projects with mismatched statuses, the most recently updated
+  Status wins and is copied to the others. Option names are matched
+  case-insensitively.
 
 inputs:
   projectNumbers:
@@ -18,6 +20,25 @@ inputs:
     description: Log intended changes without applying them
     required: false
     default: "false"
+  excludeProperty:
+    description: >
+      Name of the org custom property (true_false) that marks a repo as
+      excluded from project management. The sweep skips repos where it is
+      "true" and fails if the property is not defined. The app needs
+      Organization custom properties read access.
+    required: false
+    default: exclude_from_project_management
+  sweepProject:
+    description: Project number that the sweep adds missing open issues to
+    required: false
+    default: "84"
+  triageProjects:
+    description: >
+      Comma-separated project numbers whose blank Status is defaulted to
+      Triage. Must be a subset of projectNumbers; projects without a Triage
+      option are skipped with a warning.
+    required: false
+    default: "84,54,85"
   clientId:
     description: >
       GitHub App client ID used to generate an installation token with
@@ -65,18 +86,26 @@ runs:
       env:
         PROJECT_NUMBERS: ${{ inputs.projectNumbers }}
         DRY_RUN: ${{ inputs.dryRun }}
+        EXCLUDE_PROPERTY: ${{ inputs.excludeProperty }}
+        SWEEP_PROJECT: ${{ inputs.sweepProject }}
+        TRIAGE_PROJECTS: ${{ inputs.triageProjects }}
       with:
         github-token: ${{ steps.app-token.outputs.token }}
         script: |
           const path = require('path');
           const run = require(path.join(process.env.GITHUB_ACTION_PATH, 'src', 'index.js'));
-          const projectNumbers = process.env.PROJECT_NUMBERS
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean)
-            .map(Number);
-          if (projectNumbers.length < 2 || projectNumbers.some((n) => !Number.isInteger(n) || n <= 0)) {
+          const parseNumbers = (value) =>
+            value.split(',').map((s) => s.trim()).filter(Boolean).map(Number);
+          const projectNumbers = parseNumbers(process.env.PROJECT_NUMBERS);
+          const triageProjects = parseNumbers(process.env.TRIAGE_PROJECTS);
+          const sweepProject = Number(process.env.SWEEP_PROJECT);
+          const invalid = (n) => !Number.isInteger(n) || n <= 0;
+          if (projectNumbers.length < 2 || projectNumbers.some(invalid)) {
             core.setFailed(`projectNumbers must be 2+ comma-separated positive integers, got "${process.env.PROJECT_NUMBERS}"`);
+            return;
+          }
+          if (invalid(sweepProject) || triageProjects.some(invalid)) {
+            core.setFailed('sweepProject and triageProjects must be positive integers.');
             return;
           }
           await run({
@@ -85,4 +114,7 @@ runs:
             org: context.repo.owner,
             projectNumbers,
             dryRun: process.env.DRY_RUN === 'true',
+            excludeProperty: process.env.EXCLUDE_PROPERTY,
+            sweepProject,
+            triageProjects,
           });

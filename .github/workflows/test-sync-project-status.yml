@@ -1,0 +1,41 @@
+---
+# Runs the unit tests for the sync-project-status composite action whenever
+# its sources, tests, or action.yml change. The planning logic is pure, so
+# no GitHub App or network access is needed.
+name: Test sync-project-status
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/actions/sync-project-status/**"
+      - ".github/workflows/test-sync-project-status.yml"
+  pull_request:
+    paths:
+      - ".github/actions/sync-project-status/**"
+      - ".github/workflows/test-sync-project-status.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node:
+    name: node unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Run tests
+        run: node --test .github/actions/sync-project-status/tests/

@@ -20,7 +20,8 @@ const PROJECT_QUERY = `
             id
             isArchived
             content {
-              ... on Issue { id number repository { nameWithOwner } }
+              __typename
+              ... on Issue { id number state repository { nameWithOwner } }
               ... on PullRequest { id number repository { nameWithOwner } }
             }
             fieldValueByName(name: "Status") {
@@ -44,6 +45,24 @@ const UPDATE_STATUS_MUTATION = `
       fieldId: $fieldId
       value: { singleSelectOptionId: $optionId }
     }) { clientMutationId }
+  }`;
+
+const ADD_ITEM_MUTATION = `
+  mutation($projectId: ID!, $contentId: ID!) {
+    addProjectV2ItemById(input: { projectId: $projectId, contentId: $contentId }) {
+      item { id }
+    }
+  }`;
+
+const ITEM_STATUS_QUERY = `
+  query($itemId: ID!) {
+    node(id: $itemId) {
+      ... on ProjectV2Item {
+        fieldValueByName(name: "Status") {
+          ... on ProjectV2ItemFieldSingleSelectValue { name }
+        }
+      }
+    }
   }`;
 
 // Fetches a project's Status field and all non-archived issue/PR items with
@@ -73,4 +92,17 @@ async function applyChange(github, change) {
   });
 }
 
-module.exports = { fetchProject, applyChange };
+// Adds an issue to a project and returns the new item's ID.
+async function addItem(github, projectId, contentId) {
+  const result = await github.graphql(ADD_ITEM_MUTATION, { projectId, contentId });
+  return result.addProjectV2ItemById.item.id;
+}
+
+// True when the item has no Status. Re-read right before a write so a Status
+// set since the project was fetched is never overwritten.
+async function isStatusBlank(github, itemId) {
+  const result = await github.graphql(ITEM_STATUS_QUERY, { itemId });
+  return !result.node?.fieldValueByName?.name;
+}
+
+module.exports = { fetchProject, applyChange, addItem, isStatusBlank };
