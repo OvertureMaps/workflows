@@ -1,0 +1,188 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { fetchInScopeRepos, fetchOpenIssues } = require('../src/org.js');
+const { fetchProject, applyChange, addItem, isStatusBlank } = require('../src/projects.js');
+
+function fakeGithub({ schemaError, values = [], repos = [], graphql } = {}) {
+  const calls = { request: [], paginate: [], graphql: [] };
+  return {
+    calls,
+    async request(route, params) {
+      calls.request.push({ route, params });
+      if (schemaError) throw schemaError;
+      return { data: {} };
+    },
+    async paginate(route, params) {
+      calls.paginate.push({ route, params });
+      return route.includes('properties/values') ? values : repos;
+    },
+    async graphql(query, vars) {
+      calls.graphql.push({ query, vars });
+      return graphql(query, vars);
+    },
+  };
+}
+
+const repo = (name, overrides = {}) => ({
+  name,
+  full_name: `o/${name}`,
+  archived: false,
+  disabled: false,
+  has_issues: true,
+  open_issues_count: 2,
+  ...overrides,
+});
+const prop = (name, value, property = 'exclude_from_project_management') => ({
+  repository_name: name,
+  properties: [{ property_name: property, value }],
+});
+
+test('fetchInScopeRepos throws when the property is not defined', async () => {
+  const github = fakeGithub({ schemaError: Object.assign(new Error('nf'), { status: 404 }) });
+  await assert.rejects(
+    fetchInScopeRepos(github, 'o', 'exclude_from_project_management'),
+    /"exclude_from_project_management" is not defined/
+  );
+  assert.equal(github.calls.paginate.length, 0);
+});
+
+test('fetchInScopeRepos rethrows non-404 errors', async () => {
+  const github = fakeGithub({ schemaError: Object.assign(new Error('boom'), { status: 500 }) });
+  await assert.rejects(fetchInScopeRepos(github, 'o', 'p'), /boom/);
+});
+
+test('fetchInScopeRepos drops archived, disabled, and excluded repos', async () => {
+  const github = fakeGithub({
+    values: [
+      prop('excluded', 'true'),
+      prop('included', 'false'),
+      prop('other-property', 'true', 'something_else'),
+    ],
+    repos: [
+      repo('excluded'),
+      repo('included'),
+      repo('other-property'),
+      repo('archived', { archived: true }),
+      repo('disabled', { disabled: true }),
+      repo('unset'),
+    ],
+  });
+  const result = await fetchInScopeRepos(github, 'o', 'exclude_from_project_management');
+  assert.deepEqual(
+    result.map((r) => r.name),
+    ['included', 'other-property', 'unset']
+  );
+  assert.equal(result[0].nameWithOwner, 'o/included');
+});
+
+test('fetchInScopeRepos marks repos without open issues or with issues disabled', async () => {
+  const github = fakeGithub({
+    repos: [
+      repo('busy'),
+      repo('quiet', { open_issues_count: 0 }),
+      repo('no-issues', { has_issues: false }),
+    ],
+  });
+  const result = await fetchInScopeRepos(github, 'o', 'p');
+  assert.deepEqual(
+    result.map((r) => [r.name, r.hasOpenIssues]),
+    [
+      ['busy', true],
+      ['quiet', false],
+      ['no-issues', false],
+    ]
+  );
+});
+
+test('fetchOpenIssues pages until hasNextPage is false', async () => {
+  const pages = [
+    { pageInfo: { hasNextPage: true, endCursor: 'c1' }, nodes: [{ id: 'I1', number: 1 }] },
+    { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ id: 'I2', number: 2 }] },
+  ];
+  const github = fakeGithub({
+    graphql: () => ({ repository: { issues: pages.shift() } }),
+  });
+  const issues = await fetchOpenIssues(github, 'o', { name: 'r', nameWithOwner: 'o/r' });
+  assert.deepEqual(issues, [
+    { id: 'I1', number: 1, repo: 'o/r' },
+    { id: 'I2', number: 2, repo: 'o/r' },
+  ]);
+  assert.deepEqual(
+    github.calls.graphql.map((c) => c.vars.cursor),
+    [null, 'c1']
+  );
+});
+
+test('fetchProject pages items and drops archived and content-less items', async () => {
+  const node = (id, extra = {}) => ({ id, isArchived: false, content: { id: `C-${id}` }, ...extra });
+  const pages = [
+    {
+      pageInfo: { hasNextPage: true, endCursor: 'c1' },
+      nodes: [node('a'), node('b', { isArchived: true }), null],
+    },
+    { pageInfo: { hasNextPage: false }, nodes: [node('c'), node('d', { content: {} })] },
+  ];
+  const github = fakeGithub({
+    graphql: () => ({
+      organization: {
+        projectV2: {
+          id: 'P',
+          title: 'T',
+          field: { id: 'F', options: [] },
+          items: pages.shift(),
+        },
+      },
+    }),
+  });
+  const project = await fetchProject(github, 'o', 84);
+  assert.equal(project.number, 84);
+  assert.equal(project.id, 'P');
+  assert.equal(project.statusField.id, 'F');
+  assert.deepEqual(
+    project.items.map((i) => i.id),
+    ['a', 'c']
+  );
+});
+
+test('fetchProject requests content type and state for the sweep', async () => {
+  const github = fakeGithub({
+    graphql: () => ({
+      organization: {
+        projectV2: { id: 'P', title: 'T', field: null, items: { pageInfo: {}, nodes: [] } },
+      },
+    }),
+  });
+  await fetchProject(github, 'o', 84);
+  const { query } = github.calls.graphql[0];
+  assert.match(query, /__typename/);
+  assert.match(query, /state/);
+});
+
+test('applyChange passes the planned ids to the mutation', async () => {
+  const github = fakeGithub({ graphql: () => ({}) });
+  await applyChange(github, { projectId: 'P', itemId: 'I', fieldId: 'F', optionId: 'O', ref: 'x' });
+  assert.deepEqual(github.calls.graphql[0].vars, {
+    projectId: 'P',
+    itemId: 'I',
+    fieldId: 'F',
+    optionId: 'O',
+  });
+  assert.match(github.calls.graphql[0].query, /updateProjectV2ItemFieldValue/);
+});
+
+test('addItem returns the new item id', async () => {
+  const github = fakeGithub({ graphql: () => ({ addProjectV2ItemById: { item: { id: 'NEW' } } }) });
+  assert.equal(await addItem(github, 'P', 'C'), 'NEW');
+  assert.deepEqual(github.calls.graphql[0].vars, { projectId: 'P', contentId: 'C' });
+});
+
+test('isStatusBlank reflects the live Status value', async () => {
+  const blank = fakeGithub({ graphql: () => ({ node: { fieldValueByName: null } }) });
+  const set = fakeGithub({ graphql: () => ({ node: { fieldValueByName: { name: 'Backlog' } } }) });
+  const gone = fakeGithub({ graphql: () => ({ node: null }) });
+  assert.equal(await isStatusBlank(blank, 'I'), true);
+  assert.equal(await isStatusBlank(set, 'I'), false);
+  assert.equal(await isStatusBlank(gone, 'I'), true);
+});
