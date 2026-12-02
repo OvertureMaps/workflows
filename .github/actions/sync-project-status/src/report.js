@@ -26,6 +26,25 @@ function logger(core) {
   };
 }
 
+const ANSI = { red: 31, green: 32, yellow: 33, blue: 34, cyan: 36, gray: 90 };
+const STATUS_COLORS = {
+  triage: 'yellow',
+  backlog: 'gray',
+  ready: 'cyan',
+  'in progress': 'blue',
+  'needs input': 'red',
+  blocked: 'red',
+  done: 'green',
+};
+
+// Wraps a Status name in an ANSI color for the Actions log. Unknown statuses
+// and unset values stay uncolored (unset is dimmed).
+function colorStatus(name) {
+  if (name == null) return `\u001b[${ANSI.gray}m(unset)\u001b[0m`;
+  const color = STATUS_COLORS[name.toLowerCase()];
+  return color ? `\u001b[${ANSI[color]}m${name}\u001b[0m` : name;
+}
+
 // Builds the job summary markdown. Outcomes are
 // { repo, isPrivate, action, result } and are counted per repo, action, and result.
 function buildSummary(outcomes, { dryRun }) {
@@ -49,4 +68,4 @@ function buildSummary(outcomes, { dryRun }) {
   return `${lines.join('\n')}\n`;
 }
 
-module.exports = { repoName, label, logger, buildSummary };
+module.exports = { repoName, label, logger, buildSummary, colorStatus };

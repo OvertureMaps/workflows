@@ -115,14 +115,27 @@ test('fetchOpenIssues pages until hasNextPage is false', async () => {
   );
 });
 
-test('fetchProject pages items and drops archived and content-less items', async () => {
-  const node = (id, extra = {}) => ({ id, isArchived: false, content: { id: `C-${id}` }, ...extra });
+test('fetchProject pages items and drops archived, content-less, and out-of-org items', async () => {
+  const repoOf = (name) => ({ nameWithOwner: name });
+  const node = (id, extra = {}) => ({
+    id,
+    isArchived: false,
+    content: { id: `C-${id}`, repository: repoOf('o/r') },
+    ...extra,
+  });
   const pages = [
     {
       pageInfo: { hasNextPage: true, endCursor: 'c1' },
       nodes: [node('a'), node('b', { isArchived: true }), null],
     },
-    { pageInfo: { hasNextPage: false }, nodes: [node('c'), node('d', { content: {} })] },
+    {
+      pageInfo: { hasNextPage: false },
+      nodes: [
+        node('c'),
+        node('d', { content: {} }),
+        node('e', { content: { id: 'C-e', repository: repoOf('other/r') } }),
+      ],
+    },
   ];
   const github = fakeGithub({
     graphql: () => ({

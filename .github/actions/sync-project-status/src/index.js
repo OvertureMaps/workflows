@@ -6,7 +6,7 @@ const { fetchProject, applyChange, addItem, isStatusBlank } = require('./project
 const { fetchInScopeRepos, fetchOpenIssues } = require('./org.js');
 const { buildPlan } = require('./plan.js');
 const { planSweep } = require('./sweep.js');
-const { logger, buildSummary } = require('./report.js');
+const { logger, buildSummary, colorStatus } = require('./report.js');
 
 async function loadProjects(github, org, projectNumbers) {
   return Promise.all(projectNumbers.map((n) => fetchProject(github, org, n)));
@@ -50,7 +50,7 @@ async function runSweep({ github, core, org, projects, excludeProperty, sweepPro
   let written = 0;
 
   for (const add of adds) {
-    log.info(add, `${dryRun ? 'would add' : 'adding'} to "${add.projectTitle}"${add.triage ? ' as Triage' : ''}`);
+    log.info(add, `${dryRun ? 'would add' : 'adding'} to "${add.projectTitle}"${add.triage ? ` as ${colorStatus('Triage')}` : ''}`);
     if (dryRun) {
       record(add, 'add to project', pending);
       continue;
@@ -72,7 +72,7 @@ async function runSweep({ github, core, org, projects, excludeProperty, sweepPro
   }
 
   for (const t of triages) {
-    log.info(t, `${dryRun ? 'would set' : 'setting'} "${t.projectTitle}" status "(unset)" -> "Triage"`);
+    log.info(t, `${dryRun ? 'would set' : 'setting'} "${t.projectTitle}" status ${colorStatus(null)} -> ${colorStatus('Triage')}`);
     if (dryRun) {
       record(t, 'set Triage', pending);
       continue;
@@ -150,7 +150,7 @@ module.exports = async function run({
     log.info(
       change,
       `${action} "${change.projectTitle}" status ` +
-        `"${change.currentStatus ?? '(unset)'}" -> "${change.newStatus}" ` +
+        `${colorStatus(change.currentStatus)} -> ${colorStatus(change.newStatus)} ` +
         `(source: "${change.sourceTitle}")`
     );
     if (!dryRun) {

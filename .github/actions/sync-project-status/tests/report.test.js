@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { label, repoName, buildSummary } = require('../src/report.js');
+const { label, repoName, buildSummary, colorStatus } = require('../src/report.js');
 
 test('label names public repos and hides private ones', () => {
   assert.equal(label({ repo: 'o/pub', number: 3, isPrivate: false }), 'o/pub#3');
@@ -27,6 +27,14 @@ test('buildSummary aggregates private repos into one row', () => {
   assert.match(md, /\| \(private repos\) \| add to project \| applied \| 2 \|/);
   assert.match(md, /\| o\/pub \| set Triage \| applied \| 1 \|/);
   assert.match(md, /Total: 3/);
+});
+
+test('colorStatus colors known statuses, dims unset, and leaves unknown plain', () => {
+  assert.equal(colorStatus('Triage'), '\u001b[33mTriage\u001b[0m');
+  assert.equal(colorStatus('in progress'), '\u001b[34min progress\u001b[0m');
+  assert.equal(colorStatus('Blocked'), colorStatus('Needs Input').replace('Needs Input', 'Blocked'));
+  assert.equal(colorStatus(null), '\u001b[90m(unset)\u001b[0m');
+  assert.equal(colorStatus('Custom'), 'Custom');
 });
 
 test('buildSummary reports when nothing changed', () => {
