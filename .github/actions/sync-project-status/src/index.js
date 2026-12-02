@@ -2,11 +2,11 @@
 // then fetch projects, plan the status sync, apply (or log, in dry-run).
 'use strict';
 
-const { fetchProject, applyChange, addItem, isStatusBlank } = require('./projects.js');
+const { fetchProject, applyChange, addItem, hasAnyStatus } = require('./projects.js');
 const { fetchInScopeRepos, fetchOpenIssues } = require('./org.js');
 const { buildPlan } = require('./plan.js');
-const { planSweep } = require('./sweep.js');
-const { logger, buildSummary, colorStatus } = require('./report.js');
+const { planSweep, applyPlanToSnapshot } = require('./sweep.js');
+const { logger, errorDetail, buildSummary, colorStatus } = require('./report.js');
 
 async function loadProjects(github, org, projectNumbers) {
   return Promise.all(projectNumbers.map((n) => fetchProject(github, org, n)));
@@ -14,8 +14,20 @@ async function loadProjects(github, org, projectNumbers) {
 
 // Adds missing issues to the sweep project and defaults blank Statuses to
 // Triage. Failures are logged per item so one bad issue doesn't stop the run.
-// Returns { written, outcomes } for the follow-up sync and the job summary.
-async function runSweep({ github, core, org, projects, excludeProperty, sweepProject, triageProjects, dryRun }) {
+// Returns { written, outcomes, snapshot } for the follow-up sync and the job
+// summary. In dry-run mode, snapshot is the projects with the planned changes
+// applied in memory, so the sync preview matches what a live run would see.
+async function runSweep({
+  github,
+  core,
+  org,
+  projects,
+  projectNumbers,
+  excludeProperty,
+  sweepProject,
+  triageProjects,
+  dryRun,
+}) {
   const log = logger(core);
   const outcomes = [];
   const record = (item, action, result) =>
@@ -29,19 +41,21 @@ async function runSweep({ github, core, org, projects, excludeProperty, sweepPro
       issues.push(...(await fetchOpenIssues(github, org, repo)));
     } catch (err) {
       core.warning(
-        `${repo.isPrivate ? 'A private repo' : repo.nameWithOwner}: failed to list open issues: ${err.message}`
+        `${repo.isPrivate ? 'A private repo' : repo.nameWithOwner}: failed to list open issues: ` +
+          errorDetail(err, repo.isPrivate)
       );
     }
   }
   core.info(`Sweep: ${repos.length} in-scope repos, ${issues.length} open issues`);
 
-  const { adds, triages, noTriageOption } = planSweep({
+  const plan = planSweep({
     issues,
     inScopeRepos: new Set(repos.map((r) => r.nameWithOwner)),
     projects,
     sweepProject,
     triageProjects,
   });
+  const { adds, triages, noTriageOption } = plan;
 
   for (const title of noTriageOption) {
     core.warning(`Project "${title}" has no Triage Status option, skipping Triage defaults.`);
@@ -62,12 +76,20 @@ async function runSweep({ github, core, org, projects, excludeProperty, sweepPro
       written++;
       record(add, 'add to project', pending);
       if (add.triage) {
-        await applyChange(github, { projectId: add.projectId, itemId, ...add.triage });
-        record(add, 'set Triage', pending);
+        if (await hasAnyStatus(github, add.issueId, projectNumbers)) {
+          log.info(add, 'Status set since fetch, leaving unchanged.');
+          record(add, 'set Triage', 'unchanged');
+        } else {
+          await applyChange(github, { projectId: add.projectId, itemId, ...add.triage });
+          record(add, 'set Triage', pending);
+        }
       }
     } catch (err) {
       record(add, added ? 'set Triage' : 'add to project', 'failed');
-      log.warning(add, `failed to ${added ? 'set Triage for' : 'add'} "${add.projectTitle}": ${err.message}`);
+      log.warning(
+        add,
+        `failed to ${added ? 'set Triage for' : 'add'} "${add.projectTitle}": ${errorDetail(err, add.isPrivate)}`
+      );
     }
   }
 
@@ -78,7 +100,7 @@ async function runSweep({ github, core, org, projects, excludeProperty, sweepPro
       continue;
     }
     try {
-      if (!(await isStatusBlank(github, t.itemId))) {
+      if (await hasAnyStatus(github, t.contentId, projectNumbers)) {
         log.info(t, 'Status set since fetch, leaving unchanged.');
         record(t, 'set Triage', 'unchanged');
         continue;
@@ -88,7 +110,7 @@ async function runSweep({ github, core, org, projects, excludeProperty, sweepPro
       record(t, 'set Triage', pending);
     } catch (err) {
       record(t, 'set Triage', 'failed');
-      log.warning(t, `failed to set Triage in "${t.projectTitle}": ${err.message}`);
+      log.warning(t, `failed to set Triage in "${t.projectTitle}": ${errorDetail(err, t.isPrivate)}`);
     }
   }
 
@@ -97,7 +119,7 @@ async function runSweep({ github, core, org, projects, excludeProperty, sweepPro
     `Sweep: ${adds.length} to add, ${triages.length} to set Triage` +
       `${dryRun ? ' (dry run, nothing applied)' : `, ${written} written, ${failed} failed`}.`
   );
-  return { written, outcomes };
+  return { written, outcomes, snapshot: dryRun ? applyPlanToSnapshot(projects, plan) : null };
 }
 
 module.exports = async function run({
@@ -125,17 +147,19 @@ module.exports = async function run({
     core.info(`Project "${p.title}" (#${p.number}): ${p.items.length} items`);
   }
 
-  const { written, outcomes } = await runSweep({
+  const { written, outcomes, snapshot } = await runSweep({
     github,
     core,
     org,
     projects,
+    projectNumbers,
     excludeProperty,
     sweepProject,
     triageProjects,
     dryRun,
   });
   if (written > 0) projects = await loadProjects(github, org, projectNumbers);
+  else if (snapshot) projects = snapshot;
 
   const log = logger(core);
   const { changes, skipped } = buildPlan(projects);

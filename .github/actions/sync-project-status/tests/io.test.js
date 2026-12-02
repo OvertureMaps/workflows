@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { fetchInScopeRepos, fetchOpenIssues } = require('../src/org.js');
-const { fetchProject, applyChange, addItem, isStatusBlank } = require('../src/projects.js');
+const { fetchProject, applyChange, addItem, hasAnyStatus } = require('../src/projects.js');
 
 function fakeGithub({ schemaError, values = [], repos = [], graphql } = {}) {
   const calls = { request: [], paginate: [], graphql: [] };
@@ -157,6 +157,7 @@ test('fetchProject pages items and drops archived, content-less, and out-of-org 
     project.items.map((i) => i.id),
     ['a', 'c']
   );
+  assert.deepEqual([...project.archivedContentIds], ['C-b']);
 });
 
 test('fetchProject requests content type and state for the sweep', async () => {
@@ -191,11 +192,15 @@ test('addItem returns the new item id', async () => {
   assert.deepEqual(github.calls.graphql[0].vars, { projectId: 'P', contentId: 'C' });
 });
 
-test('isStatusBlank reflects the live Status value', async () => {
-  const blank = fakeGithub({ graphql: () => ({ node: { fieldValueByName: null } }) });
-  const set = fakeGithub({ graphql: () => ({ node: { fieldValueByName: { name: 'Backlog' } } }) });
+test('hasAnyStatus checks only the given projects', async () => {
+  const nodes = [
+    { project: { number: 84 }, fieldValueByName: null },
+    { project: { number: 999 }, fieldValueByName: { name: 'Done' } },
+  ];
+  const github = fakeGithub({ graphql: () => ({ node: { projectItems: { nodes } } }) });
+  assert.equal(await hasAnyStatus(github, 'C', [84, 54]), false);
+  nodes.push({ project: { number: 54 }, fieldValueByName: { name: 'Backlog' } });
+  assert.equal(await hasAnyStatus(github, 'C', [84, 54]), true);
   const gone = fakeGithub({ graphql: () => ({ node: null }) });
-  assert.equal(await isStatusBlank(blank, 'I'), true);
-  assert.equal(await isStatusBlank(set, 'I'), false);
-  assert.equal(await isStatusBlank(gone, 'I'), true);
+  assert.equal(await hasAnyStatus(gone, 'C', [84]), false);
 });

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { planSweep } = require('../src/sweep.js');
+const { planSweep, applyPlanToSnapshot } = require('../src/sweep.js');
 const { buildPlan, pickSource } = require('../src/plan.js');
 
 const TRIAGE = { id: 'opt-triage', name: 'Triage' };
@@ -98,6 +98,28 @@ test('sweep skips Triage when the item has a Status in another project', () => {
     projects: [project(84, [item('I1', null)]), project(54, [item('I1', 'Backlog')])],
   });
   assert.equal(triages.length, 0);
+});
+
+test('sweep does not re-add issues whose project item is archived', () => {
+  const target = project(84, []);
+  target.archivedContentIds = new Set(['I1']);
+  const { adds } = sweep({ issues: [issue('I1')], projects: [target] });
+  assert.equal(adds.length, 0);
+});
+
+test('applyPlanToSnapshot applies adds and Triage in memory without mutating input', () => {
+  const p84 = project(84, [item('I1', null)]);
+  const plan = sweep({
+    issues: [issue('I2')],
+    projects: [p84],
+  });
+  const [snap] = applyPlanToSnapshot([p84], plan, '2026-03-01T00:00:00Z');
+  assert.equal(p84.items.length, 1);
+  assert.equal(p84.items[0].fieldValueByName, null);
+  assert.equal(snap.items.length, 2);
+  assert.equal(snap.items[0].fieldValueByName.name, 'Triage');
+  assert.equal(snap.items[1].content.id, 'I2');
+  assert.equal(snap.items[1].fieldValueByName.name, 'Triage');
 });
 
 test('sweep reports triage projects with no Triage option', () => {

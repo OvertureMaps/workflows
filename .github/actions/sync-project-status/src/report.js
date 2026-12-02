@@ -14,16 +14,20 @@ function label({ repo, number, isPrivate }) {
   return isPrivate === false ? `${repo}#${number}` : `${PRIVATE_REPOS} #${number}`;
 }
 
-// Logs a message under the redacted label, plus the full reference at debug level.
+// Logs a message under the redacted label. Private repos are never named, not
+// even at debug level, because step debug logging is public in a public repo.
 function logger(core) {
-  const emit = (level, item, message) => {
-    core[level](`${label(item)}: ${message}`);
-    core.debug(`${item.ref}: ${message}`);
-  };
+  const emit = (level, item, message) => core[level](`${label(item)}: ${message}`);
   return {
     info: (item, message) => emit('info', item, message),
     warning: (item, message) => emit('warning', item, message),
   };
+}
+
+// Error text for a log line. API errors can quote repo names, so details are
+// withheld for private repos.
+function errorDetail(err, isPrivate) {
+  return isPrivate === false ? err.message : '(details withheld for private repos)';
 }
 
 const ANSI = { red: 31, green: 32, yellow: 33, blue: 34, cyan: 36, gray: 90 };
@@ -68,4 +72,4 @@ function buildSummary(outcomes, { dryRun }) {
   return `${lines.join('\n')}\n`;
 }
 
-module.exports = { repoName, label, logger, buildSummary, colorStatus };
+module.exports = { repoName, label, logger, errorDetail, buildSummary, colorStatus };

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { label, repoName, buildSummary, colorStatus } = require('../src/report.js');
+const { label, repoName, buildSummary, colorStatus, errorDetail } = require('../src/report.js');
 
 test('label names public repos and hides private ones', () => {
   assert.equal(label({ repo: 'o/pub', number: 3, isPrivate: false }), 'o/pub#3');
@@ -35,6 +35,13 @@ test('colorStatus colors known statuses, dims unset, and leaves unknown plain', 
   assert.equal(colorStatus('Blocked'), colorStatus('Needs Input').replace('Needs Input', 'Blocked'));
   assert.equal(colorStatus(null), '\u001b[90m(unset)\u001b[0m');
   assert.equal(colorStatus('Custom'), 'Custom');
+});
+
+test('errorDetail withholds error text for private and unknown-visibility repos', () => {
+  const err = new Error("Could not resolve to a Repository with the name 'o/priv'");
+  assert.equal(errorDetail(err, false), err.message);
+  assert.match(errorDetail(err, true), /withheld/);
+  assert.match(errorDetail(err, undefined), /withheld/);
 });
 
 test('buildSummary reports when nothing changed', () => {

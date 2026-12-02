@@ -54,12 +54,17 @@ const ADD_ITEM_MUTATION = `
     }
   }`;
 
-const ITEM_STATUS_QUERY = `
-  query($itemId: ID!) {
-    node(id: $itemId) {
-      ... on ProjectV2Item {
-        fieldValueByName(name: "Status") {
-          ... on ProjectV2ItemFieldSingleSelectValue { name }
+const ISSUE_STATUSES_QUERY = `
+  query($contentId: ID!) {
+    node(id: $contentId) {
+      ... on Issue {
+        projectItems(first: 20) {
+          nodes {
+            project { number }
+            fieldValueByName(name: "Status") {
+              ... on ProjectV2ItemFieldSingleSelectValue { name }
+            }
+          }
         }
       }
     }
@@ -67,11 +72,13 @@ const ITEM_STATUS_QUERY = `
 
 // Fetches a project's Status field and all non-archived issue/PR items with
 // their current Status value and when it was last set. Items from repos
-// outside the org are dropped so the sync never writes to them.
+// outside the org are dropped so the sync never writes to them. Archived
+// items are excluded from the sync but their content IDs are kept in
+// archivedContentIds so membership checks don't re-add them.
 async function fetchProject(github, org, number) {
   const prefix = `${org.toLowerCase()}/`;
   const inOrg = (n) => n.content.repository.nameWithOwner.toLowerCase().startsWith(prefix);
-  const project = { number, items: [] };
+  const project = { number, items: [], archivedContentIds: new Set() };
   let cursor = null;
   do {
     const result = await github.graphql(PROJECT_QUERY, { org, number, cursor });
@@ -79,7 +86,11 @@ async function fetchProject(github, org, number) {
     project.id = p.id;
     project.title = p.title;
     project.statusField = p.field;
-    project.items.push(...p.items.nodes.filter((n) => n && !n.isArchived && n.content?.id && inOrg(n)));
+    for (const n of p.items.nodes) {
+      if (!n || !n.content?.id || !inOrg(n)) continue;
+      if (n.isArchived) project.archivedContentIds.add(n.content.id);
+      else project.items.push(n);
+    }
     cursor = p.items.pageInfo.hasNextPage ? p.items.pageInfo.endCursor : null;
   } while (cursor);
   return project;
@@ -101,11 +112,13 @@ async function addItem(github, projectId, contentId) {
   return result.addProjectV2ItemById.item.id;
 }
 
-// True when the item has no Status. Re-read right before a write so a Status
-// set since the project was fetched is never overwritten.
-async function isStatusBlank(github, itemId) {
-  const result = await github.graphql(ITEM_STATUS_QUERY, { itemId });
-  return !result.node?.fieldValueByName?.name;
+// True when the issue has a Status in any of the given projects. Re-read right
+// before a Triage write so a Status set since the projects were fetched, in
+// this project or another, is never overwritten or outranked by Triage.
+async function hasAnyStatus(github, contentId, projectNumbers) {
+  const result = await github.graphql(ISSUE_STATUSES_QUERY, { contentId });
+  const nodes = result.node?.projectItems?.nodes ?? [];
+  return nodes.some((n) => projectNumbers.includes(n.project.number) && n.fieldValueByName?.name);
 }
 
-module.exports = { fetchProject, applyChange, addItem, isStatusBlank };
+module.exports = { fetchProject, applyChange, addItem, hasAnyStatus };

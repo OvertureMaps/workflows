@@ -31,7 +31,7 @@ function fakeOrg({ projects, repos, issuesByRepo, liveStatus = {}, failAdd = [] 
     },
     async graphql(query, vars) {
       if (query.includes('addProjectV2ItemById')) {
-        if (failAdd.includes(vars.contentId)) throw new Error('add failed');
+        if (failAdd.includes(vars.contentId)) throw new Error(`Could not resolve to a Repository with the name 'o/secret-repo'`);
         mutations.push({ type: 'add', ...vars });
         return { addProjectV2ItemById: { item: { id: `new-${vars.contentId}` } } };
       }
@@ -39,8 +39,8 @@ function fakeOrg({ projects, repos, issuesByRepo, liveStatus = {}, failAdd = [] 
         mutations.push({ type: 'status', ...vars });
         return {};
       }
-      if (query.includes('node(id: $itemId)')) {
-        return { node: { fieldValueByName: liveStatus[vars.itemId] ?? null } };
+      if (query.includes('projectItems')) {
+        return { node: { projectItems: { nodes: liveStatus[vars.contentId] ?? [] } } };
       }
       if (query.includes('issues(states: OPEN')) {
         return {
@@ -139,11 +139,11 @@ test('run never names private repos in logs, warnings, or the summary', async ()
   const core = fakeCore();
   await run(args(org, core, { triageProjects: [84] }));
 
-  const visible = [...core.log.info, ...core.log.warning, ...core.log.notice, ...core.log.summary].join('\n');
+  const visible = [...core.log.info, ...core.log.warning, ...core.log.notice, ...core.log.summary, ...core.log.debug].join('\n');
   assert.ok(!visible.includes('secret-repo'));
   assert.ok(visible.includes('(private repos)'));
   assert.ok(visible.includes('o/in-scope#2'));
-  assert.ok(core.log.debug.some((m) => m.includes('o/secret-repo#7')));
+  assert.ok(core.log.warning.some((m) => m.includes('details withheld for private repos')));
 });
 
 test('run writes a job summary counted by repo, action, and result', async () => {
@@ -203,11 +203,66 @@ test('run in dry-run mode applies no mutations', async () => {
 });
 
 test('run leaves an item unchanged when its Status was set since the fetch', async () => {
-  const org = baseOrg({ liveStatus: { 'item-I-blank': { name: 'Backlog' } } });
+  const org = baseOrg({
+    liveStatus: { 'I-blank': [{ project: { number: 84 }, fieldValueByName: { name: 'Backlog' } }] },
+  });
   const core = fakeCore();
   await run(args(org, core));
   assert.ok(!org.mutations.some((m) => m.itemId === 'item-I-blank'));
   assert.ok(core.log.info.some((m) => m.includes('Status set since fetch')));
+});
+
+test('run does not default Triage when another project gained a Status since the fetch', async () => {
+  const org = baseOrg({
+    liveStatus: { 'I-blank': [{ project: { number: 78 }, fieldValueByName: { name: 'In Progress' } }] },
+  });
+  await run(args(org, fakeCore()));
+  assert.ok(!org.mutations.some((m) => m.itemId === 'item-I-blank'));
+});
+
+test('run ignores Statuses in projects outside projectNumbers when guarding Triage', async () => {
+  const org = baseOrg({
+    liveStatus: { 'I-blank': [{ project: { number: 999 }, fieldValueByName: { name: 'Done' } }] },
+  });
+  await run(args(org, fakeCore()));
+  assert.ok(org.mutations.some((m) => m.itemId === 'item-I-blank'));
+});
+
+test('run skips the Triage write on a newly added issue that already has a Status', async () => {
+  const org = baseOrg({
+    liveStatus: { 'I-new': [{ project: { number: 78 }, fieldValueByName: { name: 'Ready' } }] },
+  });
+  const core = fakeCore();
+  await run(args(org, core));
+  assert.ok(org.mutations.some((m) => m.type === 'add' && m.contentId === 'I-new'));
+  assert.ok(!org.mutations.some((m) => m.itemId === 'new-I-new'));
+  assert.match(core.log.summary[0], /set Triage \| unchanged/);
+});
+
+test('dry run plans the sync as if the sweep writes had landed', async () => {
+  const backlogIn54 = { id: 'item-54', isArchived: false, content: content('I-new'), fieldValueByName: { name: 'Backlog', updatedAt: '2026-01-01T00:00:00Z' } };
+  const org = baseOrg({
+    projects: {
+      84: { field: field('F84'), items: [] },
+      54: { field: field('F54'), items: [backlogIn54] },
+    },
+  });
+  const core = fakeCore();
+  await run(args(org, core, { projectNumbers: [84, 54], triageProjects: [84], dryRun: true }));
+  assert.equal(org.mutations.length, 0);
+  assert.ok(core.log.info.some((m) => m.includes('would set "Project 84"') && m.includes('Backlog')));
+});
+
+test('run does not re-add an issue whose project item is archived', async () => {
+  const archived = { id: 'item-arch', isArchived: true, content: content('I-new'), fieldValueByName: null };
+  const org = baseOrg({
+    projects: {
+      84: { field: field('F84'), items: [archived] },
+      78: { field: field('F78', [BACKLOG]), items: [] },
+    },
+  });
+  await run(args(org, fakeCore()));
+  assert.ok(!org.mutations.some((m) => m.type === 'add'));
 });
 
 test('run logs a failed add and continues with the rest', async () => {

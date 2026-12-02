@@ -33,7 +33,10 @@ function planSweep({ issues, inScopeRepos, projects, sweepProject, triageProject
   const target = projects.find((p) => p.number === sweepProject);
   if (!target) return { adds, triages, noTriageOption };
 
-  const present = new Set(target.items.map((i) => i.content.id));
+  const present = new Set([
+    ...target.items.map((i) => i.content.id),
+    ...(target.archivedContentIds ?? []),
+  ]);
   const targetTriage = triageProjects.includes(target.number) ? findTriageOption(target) : null;
   if (triageProjects.includes(target.number) && !targetTriage) noTriageOption.push(target.title);
 
@@ -74,6 +77,7 @@ function planSweep({ issues, inScopeRepos, projects, sweepProject, triageProject
         projectTitle: project.title,
         projectId: project.id,
         itemId: item.id,
+        contentId: content.id,
         fieldId: project.statusField.id,
         optionId: option.id,
       });
@@ -83,4 +87,31 @@ function planSweep({ issues, inScopeRepos, projects, sweepProject, triageProject
   return { adds, triages, noTriageOption };
 }
 
-module.exports = { planSweep, findTriageOption };
+// Returns copies of the projects with the planned sweep changes applied, so a
+// dry run can plan the cross-project sync as the live run would see it.
+function applyPlanToSnapshot(projects, { adds, triages }, now = new Date().toISOString()) {
+  const triaged = (name) => ({ name, updatedAt: now });
+  return projects.map((project) => {
+    const items = project.items.map((item) =>
+      triages.some((t) => t.projectId === project.id && t.itemId === item.id)
+        ? { ...item, fieldValueByName: triaged('Triage') }
+        : item
+    );
+    for (const add of adds.filter((a) => a.projectId === project.id)) {
+      items.push({
+        id: `dry-run-${add.issueId}`,
+        content: {
+          id: add.issueId,
+          number: add.number,
+          __typename: 'Issue',
+          state: 'OPEN',
+          repository: { nameWithOwner: add.repo, isPrivate: add.isPrivate },
+        },
+        fieldValueByName: add.triage ? triaged('Triage') : null,
+      });
+    }
+    return { ...project, items };
+  });
+}
+
+module.exports = { planSweep, findTriageOption, applyPlanToSnapshot };
