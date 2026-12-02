@@ -21,8 +21,8 @@ const PROJECT_QUERY = `
             isArchived
             content {
               __typename
-              ... on Issue { id number state repository { nameWithOwner } }
-              ... on PullRequest { id number repository { nameWithOwner } }
+              ... on Issue { id number state repository { nameWithOwner isPrivate } }
+              ... on PullRequest { id number repository { nameWithOwner isPrivate } }
             }
             fieldValueByName(name: "Status") {
               ... on ProjectV2ItemFieldSingleSelectValue {

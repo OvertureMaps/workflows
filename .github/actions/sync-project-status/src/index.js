@@ -6,6 +6,7 @@ const { fetchProject, applyChange, addItem, isStatusBlank } = require('./project
 const { fetchInScopeRepos, fetchOpenIssues } = require('./org.js');
 const { buildPlan } = require('./plan.js');
 const { planSweep } = require('./sweep.js');
+const { logger, buildSummary } = require('./report.js');
 
 async function loadProjects(github, org, projectNumbers) {
   return Promise.all(projectNumbers.map((n) => fetchProject(github, org, n)));
@@ -13,15 +14,23 @@ async function loadProjects(github, org, projectNumbers) {
 
 // Adds missing issues to the sweep project and defaults blank Statuses to
 // Triage. Failures are logged per item so one bad issue doesn't stop the run.
-// Returns true when anything was written.
+// Returns { written, outcomes } for the follow-up sync and the job summary.
 async function runSweep({ github, core, org, projects, excludeProperty, sweepProject, triageProjects, dryRun }) {
+  const log = logger(core);
+  const outcomes = [];
+  const record = (item, action, result) =>
+    outcomes.push({ repo: item.repo, isPrivate: item.isPrivate, action, result });
+  const pending = dryRun ? 'would apply' : 'applied';
+
   const repos = await fetchInScopeRepos(github, org, excludeProperty);
   const issues = [];
   for (const repo of repos.filter((r) => r.hasOpenIssues)) {
     try {
       issues.push(...(await fetchOpenIssues(github, org, repo)));
     } catch (err) {
-      core.warning(`${repo.nameWithOwner}: failed to list open issues: ${err.message}`);
+      core.warning(
+        `${repo.isPrivate ? 'A private repo' : repo.nameWithOwner}: failed to list open issues: ${err.message}`
+      );
     }
   }
   core.info(`Sweep: ${repos.length} in-scope repos, ${issues.length} open issues`);
@@ -39,44 +48,56 @@ async function runSweep({ github, core, org, projects, excludeProperty, sweepPro
   }
 
   let written = 0;
-  let failed = 0;
 
   for (const add of adds) {
-    core.info(`${add.ref}: ${dryRun ? 'would add' : 'adding'} to "${add.projectTitle}"${add.triage ? ' as Triage' : ''}`);
-    if (dryRun) continue;
+    log.info(add, `${dryRun ? 'would add' : 'adding'} to "${add.projectTitle}"${add.triage ? ' as Triage' : ''}`);
+    if (dryRun) {
+      record(add, 'add to project', pending);
+      continue;
+    }
+    let added = false;
     try {
       const itemId = await addItem(github, add.projectId, add.issueId);
+      added = true;
       written++;
+      record(add, 'add to project', pending);
       if (add.triage) {
         await applyChange(github, { projectId: add.projectId, itemId, ...add.triage });
+        record(add, 'set Triage', pending);
       }
     } catch (err) {
-      failed++;
-      core.warning(`${add.ref}: failed to add to "${add.projectTitle}": ${err.message}`);
+      record(add, added ? 'set Triage' : 'add to project', 'failed');
+      log.warning(add, `failed to ${added ? 'set Triage for' : 'add'} "${add.projectTitle}": ${err.message}`);
     }
   }
 
   for (const t of triages) {
-    core.info(`${t.ref}: ${dryRun ? 'would set' : 'setting'} "${t.projectTitle}" status "(unset)" -> "Triage"`);
-    if (dryRun) continue;
+    log.info(t, `${dryRun ? 'would set' : 'setting'} "${t.projectTitle}" status "(unset)" -> "Triage"`);
+    if (dryRun) {
+      record(t, 'set Triage', pending);
+      continue;
+    }
     try {
       if (!(await isStatusBlank(github, t.itemId))) {
-        core.info(`${t.ref}: Status set since fetch, leaving unchanged.`);
+        log.info(t, 'Status set since fetch, leaving unchanged.');
+        record(t, 'set Triage', 'unchanged');
         continue;
       }
       await applyChange(github, t);
       written++;
+      record(t, 'set Triage', pending);
     } catch (err) {
-      failed++;
-      core.warning(`${t.ref}: failed to set Triage in "${t.projectTitle}": ${err.message}`);
+      record(t, 'set Triage', 'failed');
+      log.warning(t, `failed to set Triage in "${t.projectTitle}": ${err.message}`);
     }
   }
 
+  const failed = outcomes.filter((o) => o.result === 'failed').length;
   core.notice(
     `Sweep: ${adds.length} to add, ${triages.length} to set Triage` +
       `${dryRun ? ' (dry run, nothing applied)' : `, ${written} written, ${failed} failed`}.`
   );
-  return written > 0;
+  return { written, outcomes };
 }
 
 module.exports = async function run({
@@ -104,7 +125,7 @@ module.exports = async function run({
     core.info(`Project "${p.title}" (#${p.number}): ${p.items.length} items`);
   }
 
-  const swept = await runSweep({
+  const { written, outcomes } = await runSweep({
     github,
     core,
     org,
@@ -114,26 +135,33 @@ module.exports = async function run({
     triageProjects,
     dryRun,
   });
-  if (swept) projects = await loadProjects(github, org, projectNumbers);
+  if (written > 0) projects = await loadProjects(github, org, projectNumbers);
 
+  const log = logger(core);
   const { changes, skipped } = buildPlan(projects);
 
   for (const s of skipped) {
-    core.warning(
-      `${s.ref}: project "${s.projectTitle}" has no Status option matching "${s.sourceStatus}", skipping.`
-    );
+    log.warning(s, `project "${s.projectTitle}" has no Status option matching "${s.sourceStatus}", skipping.`);
+    outcomes.push({ repo: s.repo, isPrivate: s.isPrivate, action: 'sync Status', result: 'skipped (no matching option)' });
   }
 
   for (const change of changes) {
     const action = dryRun ? 'would set' : 'setting';
-    core.info(
-      `${change.ref}: ${action} "${change.projectTitle}" status ` +
+    log.info(
+      change,
+      `${action} "${change.projectTitle}" status ` +
         `"${change.currentStatus ?? '(unset)'}" -> "${change.newStatus}" ` +
         `(source: "${change.sourceTitle}")`
     );
     if (!dryRun) {
       await applyChange(github, change);
     }
+    outcomes.push({
+      repo: change.repo,
+      isPrivate: change.isPrivate,
+      action: 'sync Status',
+      result: dryRun ? 'would apply' : 'applied',
+    });
   }
 
   core.notice(
@@ -141,4 +169,6 @@ module.exports = async function run({
       `${changes.length} ${dryRun ? 'would be ' : ''}synced, ` +
       `${skipped.length} skipped (no matching option).`
   );
+
+  await core.summary.addRaw(buildSummary(outcomes, { dryRun })).write();
 };

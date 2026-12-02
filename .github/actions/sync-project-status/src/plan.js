@@ -54,6 +54,9 @@ function buildPlan(projects) {
       );
       const base = {
         ref,
+        repo: content.repository.nameWithOwner,
+        number: content.number,
+        isPrivate: content.repository.isPrivate,
         projectTitle: target.project.title,
         sourceTitle: source.project.title,
         currentStatus: current ?? null,

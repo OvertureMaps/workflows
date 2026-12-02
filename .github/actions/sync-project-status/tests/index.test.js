@@ -7,8 +7,14 @@ const run = require('../src/index.js');
 const TRIAGE = { id: 'opt-triage', name: 'Triage' };
 const BACKLOG = { id: 'opt-backlog', name: 'Backlog' };
 
-function content(id, repo = 'o/in-scope') {
-  return { __typename: 'Issue', id, number: 1, state: 'OPEN', repository: { nameWithOwner: repo } };
+function content(id, repo = 'o/in-scope', isPrivate = false) {
+  return {
+    __typename: 'Issue',
+    id,
+    number: 1,
+    state: 'OPEN',
+    repository: { nameWithOwner: repo, isPrivate },
+  };
 }
 
 // In-memory org: projects keyed by number, each with items; records mutations.
@@ -61,29 +67,38 @@ function fakeOrg({ projects, repos, issuesByRepo, liveStatus = {}, failAdd = [] 
 }
 
 function fakeCore() {
-  const log = { info: [], warning: [], notice: [], failed: [] };
+  const log = { info: [], warning: [], notice: [], failed: [], debug: [], summary: [] };
   return {
     log,
     info: (m) => log.info.push(m),
     warning: (m) => log.warning.push(m),
     notice: (m) => log.notice.push(m),
+    debug: (m) => log.debug.push(m),
     setFailed: (m) => log.failed.push(m),
+    summary: {
+      addRaw(text) {
+        log.summary.push(text);
+        return this;
+      },
+      async write() {},
+    },
   };
 }
 
 const field = (id, options = [TRIAGE, BACKLOG]) => ({ id, options });
-const repo = (name) => ({
+const repo = (name, isPrivate = false) => ({
   name,
   full_name: `o/${name}`,
   archived: false,
   disabled: false,
   has_issues: true,
   open_issues_count: 1,
+  private: isPrivate,
 });
-const blankItem = (id) => ({
+const blankItem = (id, repoName, isPrivate) => ({
   id: `item-${id}`,
   isArchived: false,
-  content: content(id),
+  content: content(id, repoName, isPrivate),
   fieldValueByName: null,
 });
 
@@ -109,6 +124,47 @@ const args = (org, core, overrides = {}) => ({
   sweepProject: 84,
   triageProjects: [84],
   ...overrides,
+});
+
+test('run never names private repos in logs, warnings, or the summary', async () => {
+  const org = baseOrg({
+    projects: {
+      84: { field: field('F84'), items: [blankItem('I-secret', 'o/secret-repo', true)] },
+      78: { field: field('F78', [BACKLOG]), items: [] },
+    },
+    repos: [repo('secret-repo', true), repo('in-scope')],
+    issuesByRepo: { 'secret-repo': [{ id: 'I-s2', number: 7 }], 'in-scope': [{ id: 'I-new', number: 2 }] },
+    failAdd: ['I-s2'],
+  });
+  const core = fakeCore();
+  await run(args(org, core, { triageProjects: [84] }));
+
+  const visible = [...core.log.info, ...core.log.warning, ...core.log.notice, ...core.log.summary].join('\n');
+  assert.ok(!visible.includes('secret-repo'));
+  assert.ok(visible.includes('(private repos)'));
+  assert.ok(visible.includes('o/in-scope#2'));
+  assert.ok(core.log.debug.some((m) => m.includes('o/secret-repo#7')));
+});
+
+test('run writes a job summary counted by repo, action, and result', async () => {
+  const core = fakeCore();
+  await run(args(baseOrg(), core));
+  assert.equal(core.log.summary.length, 1);
+  assert.match(core.log.summary[0], /\| o\/in-scope \| add to project \| applied \| 1 \|/);
+  assert.match(core.log.summary[0], /\| o\/in-scope \| set Triage \| applied \| 2 \|/);
+});
+
+test('run labels summary results as would apply in dry-run mode', async () => {
+  const core = fakeCore();
+  await run(args(baseOrg(), core, { dryRun: true }));
+  assert.match(core.log.summary[0], /dry run, nothing applied/);
+  assert.match(core.log.summary[0], /would apply/);
+});
+
+test('run adds Triage for an issue added to the project and counts a failed add', async () => {
+  const core = fakeCore();
+  await run(args(baseOrg({ failAdd: ['I-new'] }), core));
+  assert.match(core.log.summary[0], /\| add to project \| failed \| 1 \|/);
 });
 
 test('run adds missing issues as Triage and defaults blank Status', async () => {

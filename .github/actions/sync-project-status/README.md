@@ -132,7 +132,13 @@ Trigger the workflow manually with `dry_run` checked, or pass
 ### Outputs
 
 This action has no outputs. Results are logged, with a summary notice at the
-end.
+end, and a job summary table counts changes by repo, action, and result.
+
+Run logs and summaries are public in a public repo, so private repos are
+never named: log lines show `(private repos) #<number>`, and the summary
+aggregates them into one row. Full references are written at debug level
+only (enable step debug logging to see them). A repo with unknown visibility
+is treated as private.
 
 ### Conflict resolution
 

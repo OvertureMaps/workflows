@@ -44,6 +44,7 @@ async function fetchInScopeRepos(github, org, excludeProperty) {
     .map((r) => ({
       name: r.name,
       nameWithOwner: r.full_name,
+      isPrivate: r.private !== false,
       // open_issues_count includes PRs, so 0 safely means no open issues.
       hasOpenIssues: r.has_issues && r.open_issues_count > 0,
     }));
@@ -56,7 +57,14 @@ async function fetchOpenIssues(github, org, repo) {
   do {
     const result = await github.graphql(ISSUES_QUERY, { owner: org, name: repo.name, cursor });
     const page = result.repository.issues;
-    issues.push(...page.nodes.map((n) => ({ id: n.id, number: n.number, repo: repo.nameWithOwner })));
+    issues.push(
+      ...page.nodes.map((n) => ({
+        id: n.id,
+        number: n.number,
+        repo: repo.nameWithOwner,
+        isPrivate: repo.isPrivate,
+      }))
+    );
     cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
   } while (cursor);
   return issues;

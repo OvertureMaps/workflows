@@ -1,0 +1,52 @@
+// Log labels and the job summary. This action runs in a public repo, so run
+// logs and summaries are public: private repos are never named, only counted.
+'use strict';
+
+const PRIVATE_REPOS = '(private repos)';
+
+// Name used in logs and the summary. Unknown visibility counts as private.
+function repoName({ repo, isPrivate }) {
+  return isPrivate === false ? repo : PRIVATE_REPOS;
+}
+
+// Short reference for a log line. The full reference goes to debug logs only.
+function label({ repo, number, isPrivate }) {
+  return isPrivate === false ? `${repo}#${number}` : `${PRIVATE_REPOS} #${number}`;
+}
+
+// Logs a message under the redacted label, plus the full reference at debug level.
+function logger(core) {
+  const emit = (level, item, message) => {
+    core[level](`${label(item)}: ${message}`);
+    core.debug(`${item.ref}: ${message}`);
+  };
+  return {
+    info: (item, message) => emit('info', item, message),
+    warning: (item, message) => emit('warning', item, message),
+  };
+}
+
+// Builds the job summary markdown. Outcomes are
+// { repo, isPrivate, action, result } and are counted per repo, action, and result.
+function buildSummary(outcomes, { dryRun }) {
+  const title = `## Project sweep and status sync${dryRun ? ' (dry run, nothing applied)' : ''}`;
+  if (outcomes.length === 0) return `${title}\n\nNo changes needed.\n`;
+
+  const counts = new Map();
+  for (const o of outcomes) {
+    const key = [repoName(o), o.action, o.result].join('\u0000');
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const rows = [...counts.entries()]
+    .map(([key, count]) => [...key.split('\u0000'), count])
+    .sort((a, b) => a.slice(0, 3).join().localeCompare(b.slice(0, 3).join()));
+
+  const lines = [title, '', '| Repo | Action | Result | Count |', '| --- | --- | --- | ---: |'];
+  for (const [repo, action, result, count] of rows) {
+    lines.push(`| ${repo} | ${action} | ${result} | ${count} |`);
+  }
+  lines.push('', `Total: ${outcomes.length}`);
+  return `${lines.join('\n')}\n`;
+}
+
+module.exports = { repoName, label, logger, buildSummary };

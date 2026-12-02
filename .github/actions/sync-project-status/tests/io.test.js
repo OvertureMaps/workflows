@@ -104,10 +104,10 @@ test('fetchOpenIssues pages until hasNextPage is false', async () => {
   const github = fakeGithub({
     graphql: () => ({ repository: { issues: pages.shift() } }),
   });
-  const issues = await fetchOpenIssues(github, 'o', { name: 'r', nameWithOwner: 'o/r' });
+  const issues = await fetchOpenIssues(github, 'o', { name: 'r', nameWithOwner: 'o/r', isPrivate: false });
   assert.deepEqual(issues, [
-    { id: 'I1', number: 1, repo: 'o/r' },
-    { id: 'I2', number: 2, repo: 'o/r' },
+    { id: 'I1', number: 1, repo: 'o/r', isPrivate: false },
+    { id: 'I2', number: 2, repo: 'o/r', isPrivate: false },
   ]);
   assert.deepEqual(
     github.calls.graphql.map((c) => c.vars.cursor),

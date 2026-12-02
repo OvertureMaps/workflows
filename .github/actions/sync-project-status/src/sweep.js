@@ -41,6 +41,9 @@ function planSweep({ issues, inScopeRepos, projects, sweepProject, triageProject
     if (present.has(issue.id)) continue;
     adds.push({
       ref: `${issue.repo}#${issue.number}`,
+      repo: issue.repo,
+      number: issue.number,
+      isPrivate: issue.isPrivate,
       issueId: issue.id,
       projectId: target.id,
       projectTitle: target.title,
@@ -65,6 +68,9 @@ function planSweep({ issues, inScopeRepos, projects, sweepProject, triageProject
       if (hasStatus.has(content.id)) continue;
       triages.push({
         ref: `${content.repository.nameWithOwner}#${content.number}`,
+        repo: content.repository.nameWithOwner,
+        number: content.number,
+        isPrivate: content.repository.isPrivate,
         projectTitle: project.title,
         projectId: project.id,
         itemId: item.id,
