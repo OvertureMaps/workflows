@@ -115,6 +115,27 @@ test('fetchOpenIssues pages until hasNextPage is false', async () => {
   );
 });
 
+test('fetchOpenIssues stops paging at the first issue older than maxAgeHours', async () => {
+  const now = Date.parse('2026-12-03T12:00:00Z');
+  const pages = [
+    {
+      pageInfo: { hasNextPage: true, endCursor: 'c1' },
+      nodes: [
+        { id: 'I1', number: 1, createdAt: '2026-12-03T11:00:00Z' },
+        { id: 'I2', number: 2, createdAt: '2026-12-01T11:00:00Z' },
+      ],
+    },
+    { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+  ];
+  const github = fakeGithub({
+    graphql: () => ({ repository: { issues: pages.shift() } }),
+  });
+  const repo = { name: 'r', nameWithOwner: 'o/r', isPrivate: false };
+  const issues = await fetchOpenIssues(github, 'o', repo, { maxAgeHours: 24, now });
+  assert.deepEqual(issues.map((i) => i.id), ['I1']);
+  assert.equal(github.calls.graphql.length, 1);
+});
+
 test('fetchProject pages items and drops archived, content-less, and out-of-org items', async () => {
   const repoOf = (name) => ({ nameWithOwner: name });
   const node = (id, extra = {}) => ({

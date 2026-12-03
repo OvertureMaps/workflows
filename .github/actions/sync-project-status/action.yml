@@ -39,6 +39,14 @@ inputs:
       option are skipped with a warning.
     required: false
     default: "84,54,85"
+  maxIssueAgeHours:
+    description: >
+      The sweep only adds issues created within this many hours. Older open
+      issues are never added, so removing one from the project sticks. Keep it
+      well above the schedule interval so a skipped or failed run doesn't
+      miss new issues. 0 disables the limit.
+    required: false
+    default: "24"
   clientId:
     description: >
       GitHub App client ID used to generate an installation token with
@@ -89,6 +97,7 @@ runs:
         EXCLUDE_PROPERTY: ${{ inputs.excludeProperty }}
         SWEEP_PROJECT: ${{ inputs.sweepProject }}
         TRIAGE_PROJECTS: ${{ inputs.triageProjects }}
+        MAX_ISSUE_AGE_HOURS: ${{ inputs.maxIssueAgeHours }}
       with:
         github-token: ${{ steps.app-token.outputs.token }}
         script: |
@@ -99,6 +108,11 @@ runs:
           const projectNumbers = parseNumbers(process.env.PROJECT_NUMBERS);
           const triageProjects = parseNumbers(process.env.TRIAGE_PROJECTS);
           const sweepProject = Number(process.env.SWEEP_PROJECT);
+          const maxIssueAgeHours = Number(process.env.MAX_ISSUE_AGE_HOURS);
+          if (!Number.isFinite(maxIssueAgeHours) || maxIssueAgeHours < 0) {
+            core.setFailed(`maxIssueAgeHours must be a number >= 0, got "${process.env.MAX_ISSUE_AGE_HOURS}"`);
+            return;
+          }
           const invalid = (n) => !Number.isInteger(n) || n <= 0;
           if (projectNumbers.length < 2 || projectNumbers.some(invalid)) {
             core.setFailed(`projectNumbers must be 2+ comma-separated positive integers, got "${process.env.PROJECT_NUMBERS}"`);
@@ -117,4 +131,5 @@ runs:
             excludeProperty: process.env.EXCLUDE_PROPERTY,
             sweepProject,
             triageProjects,
+            maxIssueAgeHours,
           });

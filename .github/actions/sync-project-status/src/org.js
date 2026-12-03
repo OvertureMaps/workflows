@@ -5,9 +5,9 @@
 const ISSUES_QUERY = `
   query($owner: String!, $name: String!, $cursor: String) {
     repository(owner: $owner, name: $name) {
-      issues(states: OPEN, first: 100, after: $cursor) {
+      issues(states: OPEN, first: 100, after: $cursor, orderBy: { field: CREATED_AT, direction: DESC }) {
         pageInfo { hasNextPage endCursor }
-        nodes { id number }
+        nodes { id number createdAt }
       }
     }
   }`;
@@ -51,21 +51,29 @@ async function fetchInScopeRepos(github, org, excludeProperty) {
 }
 
 // Fetches open issues for one repo, paging so the org-wide search cap never applies.
-async function fetchOpenIssues(github, org, repo) {
+// Issues arrive newest first, so a positive maxAgeHours stops paging at the
+// first issue created before the cutoff. 0 means no age limit.
+async function fetchOpenIssues(github, org, repo, { maxAgeHours = 0, now = Date.now() } = {}) {
+  const cutoff = maxAgeHours > 0 ? now - maxAgeHours * 3600 * 1000 : null;
   const issues = [];
   let cursor = null;
   do {
     const result = await github.graphql(ISSUES_QUERY, { owner: org, name: repo.name, cursor });
     const page = result.repository.issues;
-    issues.push(
-      ...page.nodes.map((n) => ({
+    let reachedCutoff = false;
+    for (const n of page.nodes) {
+      if (cutoff !== null && Date.parse(n.createdAt) < cutoff) {
+        reachedCutoff = true;
+        break;
+      }
+      issues.push({
         id: n.id,
         number: n.number,
         repo: repo.nameWithOwner,
         isPrivate: repo.isPrivate,
-      }))
-    );
-    cursor = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
+      });
+    }
+    cursor = !reachedCutoff && page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
   } while (cursor);
   return issues;
 }
