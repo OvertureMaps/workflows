@@ -26,6 +26,7 @@ async function runSweep({
   excludeProperty,
   sweepProject,
   triageProjects,
+  maxIssueAgeHours,
   dryRun,
 }) {
   const log = logger(core);
@@ -38,7 +39,7 @@ async function runSweep({
   const issues = [];
   for (const repo of repos.filter((r) => r.hasOpenIssues)) {
     try {
-      issues.push(...(await fetchOpenIssues(github, org, repo)));
+      issues.push(...(await fetchOpenIssues(github, org, repo, { maxAgeHours: maxIssueAgeHours })));
     } catch (err) {
       core.warning(
         `${repo.isPrivate ? 'A private repo' : repo.nameWithOwner}: failed to list open issues: ` +
@@ -131,6 +132,7 @@ module.exports = async function run({
   excludeProperty,
   sweepProject,
   triageProjects,
+  maxIssueAgeHours = 0,
 }) {
   if (!projectNumbers.includes(sweepProject) || triageProjects.some((n) => !projectNumbers.includes(n))) {
     core.setFailed('sweepProject and triageProjects must be listed in projectNumbers.');
@@ -156,6 +158,7 @@ module.exports = async function run({
     excludeProperty,
     sweepProject,
     triageProjects,
+    maxIssueAgeHours,
     dryRun,
   });
   if (written > 0) projects = await loadProjects(github, org, projectNumbers);
