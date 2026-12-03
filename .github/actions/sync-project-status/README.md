@@ -13,7 +13,7 @@ Each run has two phases.
 1. Sweep. Lists open issues in every non-archived repo that the
    `exclude_from_project_management` org custom property doesn't mark as
    excluded, paging per repo.
-   - Only issues created within `maxIssueAgeHours` (default 24) are
+   - Only issues created within `maxIssueAgeHours` (default 2) are
      considered, so an older issue removed from the project stays out
    - Issues missing from the sweep project (`sweepProject`, default 84) are
      added and given Status `Triage`
@@ -132,8 +132,8 @@ Trigger the workflow manually with `dry_run` checked, or pass
   `projectNumbers`; projects without a `Triage` option are skipped with a
   warning.
 - `maxIssueAgeHours` (optional): The sweep only adds issues created within
-  this many hours. Defaults to `24`. Keep it well above the schedule
-  interval so a skipped run doesn't miss new issues. `0` removes the limit.
+  this many hours. Defaults to `2`. The sweep runs hourly, so one
+  skipped or failed run can leave issues unadded; raise it if that matters. `0` removes the limit.
 
 This action has no outputs. Results are logged, with a summary notice at the
 end, and a job summary table counts changes by repo, action, and result.

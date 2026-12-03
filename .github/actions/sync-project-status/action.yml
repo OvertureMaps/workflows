@@ -42,11 +42,11 @@ inputs:
   maxIssueAgeHours:
     description: >
       The sweep only adds issues created within this many hours. Older open
-      issues are never added, so removing one from the project sticks. Keep it
-      well above the schedule interval so a skipped or failed run doesn't
-      miss new issues. 0 disables the limit.
+      issues are never added, so removing one from the project sticks. The
+      sweep runs hourly, so one skipped or failed run can leave issues
+      unadded; raise it if that matters. 0 disables the limit.
     required: false
-    default: "24"
+    default: "2"
   clientId:
     description: >
       GitHub App client ID used to generate an installation token with
