@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fetchInScopeRepos, fetchOpenIssues } = require('../src/org.js');
+const { fetchInScopeRepos, fetchOpenIssues, fetchOpenPullRequests } = require('../src/org.js');
 const { fetchProject, applyChange, addItem, hasAnyStatus } = require('../src/projects.js');
 
 function fakeGithub({ schemaError, values = [], repos = [], graphql } = {}) {
@@ -87,13 +87,34 @@ test('fetchInScopeRepos marks repos without open issues or with issues disabled'
   });
   const result = await fetchInScopeRepos(github, 'o', 'p');
   assert.deepEqual(
-    result.map((r) => [r.name, r.hasOpenIssues]),
+    result.map((r) => [r.name, r.hasOpenIssues, r.hasOpenIssuesOrPullRequests]),
     [
-      ['busy', true],
-      ['quiet', false],
-      ['no-issues', false],
+      ['busy', true, true],
+      ['quiet', false, false],
+      ['no-issues', false, true],
     ]
   );
+});
+
+test('fetchOpenPullRequests queries open PRs and stops at the age cutoff', async () => {
+  const now = Date.parse('2026-12-03T12:00:00Z');
+  const github = fakeGithub({
+    graphql: () => ({
+      repository: {
+        pullRequests: {
+          pageInfo: { hasNextPage: true, endCursor: 'c1' },
+          nodes: [
+            { id: 'PR1', number: 1, createdAt: '2026-12-03T11:00:00Z' },
+            { id: 'PR2', number: 2, createdAt: '2026-12-01T11:00:00Z' },
+          ],
+        },
+      },
+    }),
+  });
+  const prs = await fetchOpenPullRequests(github, 'o', { name: 'r', nameWithOwner: 'o/r', isPrivate: true }, { maxAgeHours: 2, now });
+  assert.deepEqual(prs, [{ id: 'PR1', number: 1, repo: 'o/r', isPrivate: true }]);
+  assert.equal(github.calls.graphql.length, 1);
+  assert.match(github.calls.graphql[0].query, /pullRequests\(states: OPEN/);
 });
 
 test('fetchOpenIssues pages until hasNextPage is false', async () => {

@@ -1,6 +1,7 @@
 // Pure planning logic for the org-wide sweep: given in-scope open issues and
-// the fetched projects, compute which issues to add to the sweep project and
-// which blank Statuses to default to Triage. No IO here, so it's unit-testable.
+// PRs and the fetched projects, compute which to add to the sweep project and
+// which blank issue Statuses to default to Triage. No IO here, so it's
+// unit-testable.
 'use strict';
 
 const TRIAGE = 'triage';
@@ -10,15 +11,17 @@ function findTriageOption(project) {
 }
 
 // Computes sweep changes.
-// - issues: open issues from in-scope repos, [{ id, number, repo }]
+// - issues / pullRequests: open issues and PRs from in-scope repos,
+//   [{ id, number, repo, isPrivate }]
 // - inScopeRepos: Set of nameWithOwner for in-scope repos
 // - sweepProject / triageProjects: project numbers
-// Returns { adds, triages, noTriageOption }.
+// Returns { adds, triages, noTriageOption }. Each add has a type of 'Issue'
+// or 'PullRequest'.
 //
 // Triage is skipped for any issue that already has a Status in any project, so
 // a fresh Triage never outranks a real status in the "newest wins" sync that
-// runs after the sweep.
-function planSweep({ issues, inScopeRepos, projects, sweepProject, triageProjects }) {
+// runs after the sweep. PRs are added with a blank Status and never triaged.
+function planSweep({ issues, pullRequests = [], inScopeRepos, projects, sweepProject, triageProjects }) {
   const adds = [];
   const triages = [];
   const noTriageOption = [];
@@ -40,18 +43,24 @@ function planSweep({ issues, inScopeRepos, projects, sweepProject, triageProject
   const targetTriage = triageProjects.includes(target.number) ? findTriageOption(target) : null;
   if (triageProjects.includes(target.number) && !targetTriage) noTriageOption.push(target.title);
 
-  for (const issue of issues) {
-    if (present.has(issue.id)) continue;
+  const candidates = [
+    ...issues.map((c) => ({ ...c, type: 'Issue' })),
+    ...pullRequests.map((c) => ({ ...c, type: 'PullRequest' })),
+  ];
+  for (const c of candidates) {
+    if (present.has(c.id)) continue;
+    present.add(c.id);
     adds.push({
-      ref: `${issue.repo}#${issue.number}`,
-      repo: issue.repo,
-      number: issue.number,
-      isPrivate: issue.isPrivate,
-      issueId: issue.id,
+      ref: `${c.repo}#${c.number}`,
+      repo: c.repo,
+      number: c.number,
+      isPrivate: c.isPrivate,
+      type: c.type,
+      contentId: c.id,
       projectId: target.id,
       projectTitle: target.title,
       triage:
-        targetTriage && !hasStatus.has(issue.id)
+        c.type === 'Issue' && targetTriage && !hasStatus.has(c.id)
           ? { fieldId: target.statusField.id, optionId: targetTriage.id }
           : null,
     });
@@ -99,11 +108,11 @@ function applyPlanToSnapshot(projects, { adds, triages }, now = new Date().toISO
     );
     for (const add of adds.filter((a) => a.projectId === project.id)) {
       items.push({
-        id: `dry-run-${add.issueId}`,
+        id: `dry-run-${add.contentId}`,
         content: {
-          id: add.issueId,
+          id: add.contentId,
           number: add.number,
-          __typename: 'Issue',
+          __typename: add.type,
           state: 'OPEN',
           repository: { nameWithOwner: add.repo, isPrivate: add.isPrivate },
         },

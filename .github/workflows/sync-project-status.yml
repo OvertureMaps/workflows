@@ -3,7 +3,8 @@
 # Overture ProjectV2 (currently Overture #84, places-surge #78,
 # CloudDevOps #54, and Road to schema v2.0.0 and extensions #85), and first
 # sweeps open issues from every in-scope org repo into #84 with Status
-# Triage. Repos marked with the exclude_from_project_management org custom
+# Triage, and open PRs into #84 with a blank Status (PR Status is never
+# written). Repos marked with the exclude_from_project_management org custom
 # property (applied by omf-github-terraform) are out of scope.
 #
 # ProjectsV2 has no workflow trigger for field edits, so this runs as a

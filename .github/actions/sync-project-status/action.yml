@@ -1,12 +1,12 @@
 ---
 name: Sync Project Status
 description: >
-  Sweeps open issues from every in-scope org repo into an org-level
-  ProjectV2 and defaults blank Status to Triage, then keeps the Status field
-  in sync for issues that belong to more than one project. For each issue in
-  multiple projects with mismatched statuses, the most recently updated
-  Status wins and is copied to the others. Option names are matched
-  case-insensitively.
+  Sweeps open issues and PRs from every in-scope org repo into an org-level
+  ProjectV2 and defaults blank issue Status to Triage, then keeps the Status
+  field in sync for issues that belong to more than one project. For each
+  issue in multiple projects with mismatched statuses, the most recently
+  updated Status wins and is copied to the others. PR Status is never
+  written. Option names are matched case-insensitively.
 
 inputs:
   projectNumbers:
@@ -29,9 +29,16 @@ inputs:
     required: false
     default: exclude_from_project_management
   sweepProject:
-    description: Project number that the sweep adds missing open issues to
+    description: Project number that the sweep adds missing open issues and PRs to
     required: false
     default: "84"
+  sweepPullRequests:
+    description: >
+      "true" to also add open PRs (drafts and bot-authored included) to
+      sweepProject, with a blank Status. "false" sweeps issues only. PRs use
+      the same maxIssueAgeHours window and repo exclusion as issues.
+    required: false
+    default: "true"
   triageProjects:
     description: >
       Comma-separated project numbers whose blank Status is defaulted to
@@ -41,10 +48,10 @@ inputs:
     default: "84,54,85"
   maxIssueAgeHours:
     description: >
-      The sweep only adds issues created within this many hours. Older open
-      issues are never added, so removing one from the project sticks. The
-      sweep runs hourly, so one skipped or failed run can leave issues
-      unadded; raise it if that matters. 0 disables the limit.
+      The sweep only adds issues and PRs created within this many hours.
+      Older open ones are never added, so removing one from the project
+      sticks. The sweep runs hourly, so one skipped or failed run can leave
+      items unadded; raise it if that matters. 0 disables the limit.
     required: false
     default: "2"
   clientId:
@@ -98,6 +105,7 @@ runs:
         SWEEP_PROJECT: ${{ inputs.sweepProject }}
         TRIAGE_PROJECTS: ${{ inputs.triageProjects }}
         MAX_ISSUE_AGE_HOURS: ${{ inputs.maxIssueAgeHours }}
+        SWEEP_PULL_REQUESTS: ${{ inputs.sweepPullRequests }}
       with:
         github-token: ${{ steps.app-token.outputs.token }}
         script: |
@@ -111,6 +119,10 @@ runs:
           const maxIssueAgeHours = Number(process.env.MAX_ISSUE_AGE_HOURS);
           if (!Number.isFinite(maxIssueAgeHours) || maxIssueAgeHours < 0) {
             core.setFailed(`maxIssueAgeHours must be a number >= 0, got "${process.env.MAX_ISSUE_AGE_HOURS}"`);
+            return;
+          }
+          if (!['true', 'false'].includes(process.env.SWEEP_PULL_REQUESTS)) {
+            core.setFailed(`sweepPullRequests must be "true" or "false", got "${process.env.SWEEP_PULL_REQUESTS}"`);
             return;
           }
           const invalid = (n) => !Number.isInteger(n) || n <= 0;
@@ -132,4 +144,5 @@ runs:
             sweepProject,
             triageProjects,
             maxIssueAgeHours,
+            sweepPullRequests: process.env.SWEEP_PULL_REQUESTS === 'true',
           });

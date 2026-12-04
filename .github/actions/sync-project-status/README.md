@@ -1,8 +1,9 @@
 # Sync Project Status
 
-A composite GitHub Action that sweeps open issues from every in-scope org repo
-into an org-level ProjectV2 with Status `Triage`, then keeps the `Status`
-field in sync for issues belonging to more than one org-level ProjectV2.
+A composite GitHub Action that sweeps open issues and PRs from every in-scope
+org repo into an org-level ProjectV2 (issues with Status `Triage`, PRs with a
+blank Status), then keeps the `Status` field in sync for issues belonging to
+more than one org-level ProjectV2.
 
 ## Explanation
 
@@ -10,13 +11,17 @@ field in sync for issues belonging to more than one org-level ProjectV2.
 
 Each run has two phases.
 
-1. Sweep. Lists open issues in every non-archived repo that the
+1. Sweep. Lists open issues, and open PRs when `sweepPullRequests` is on
+   (the default), in every non-archived repo that the
    `exclude_from_project_management` org custom property doesn't mark as
    excluded, paging per repo.
-   - Only issues created within `maxIssueAgeHours` (default 2) are
-     considered, so an older issue removed from the project stays out
+   - Only issues and PRs created within `maxIssueAgeHours` (default 2) are
+     considered, so an older one removed from the project stays out
    - Issues missing from the sweep project (`sweepProject`, default 84) are
      added and given Status `Triage`
+   - PRs missing from the sweep project are added with a blank Status.
+     Drafts and bot-authored PRs are included, as are PRs that close an
+     issue already in the project
    - Items with a blank Status in a `triageProjects` project (default
      84, 54, 85) are set to `Triage`. Places-surge (78) is never written
    - Pull requests are never set to `Triage`
@@ -24,12 +29,12 @@ Each run has two phases.
      `Triage` never outranks a real status in the sync below
    - Each item's Status is re-read right before the write, and an item that
      gained a Status since the fetch is left unchanged
-   - A failure on one issue is logged and the run continues
+   - A failure on one item is logged and the run continues
    - The run fails if the custom property isn't defined, so an unapplied
      definition can't put excluded repos in scope
 2. Sync. ProjectsV2 has no workflow trigger for field edits, so this runs as
-   a scheduled batch job. For each issue (or PR) that is an item in two or
-   more of the configured projects:
+   a scheduled batch job. For each issue that is an item in two or more of
+   the configured projects:
 
 - If statuses differ, the most recently updated `Status` wins (based on the
   field value's `updatedAt`) and is copied to the other projects
@@ -39,6 +44,7 @@ Each run has two phases.
 - A status set in only one project propagates to projects where it's unset
 - Archived items, items in only one project, and items with no status
   anywhere are ignored
+- Pull requests are skipped: the sync never writes a PR's Status
 - A mismatch whose status name has no matching option in the target project
   is logged as a warning and skipped
 
@@ -125,18 +131,22 @@ Trigger the workflow manually with `dry_run` checked, or pass
 - `excludeProperty` (optional): Name of the org custom property that marks a
   repo as excluded from the sweep. Defaults to
   `exclude_from_project_management`.
-- `sweepProject` (optional): Project number the sweep adds issues to.
-  Defaults to `84`. Must be in `projectNumbers`.
+- `sweepProject` (optional): Project number the sweep adds issues and PRs
+  to. Defaults to `84`. Must be in `projectNumbers`.
+- `sweepPullRequests` (optional): `"true"` to also add open PRs to
+  `sweepProject` with a blank Status; `"false"` sweeps issues only.
+  Defaults to `"true"`.
 - `triageProjects` (optional): Comma-separated project numbers whose blank
   Status defaults to `Triage`. Defaults to `84,54,85`. Must be a subset of
   `projectNumbers`; projects without a `Triage` option are skipped with a
   warning.
-- `maxIssueAgeHours` (optional): The sweep only adds issues created within
-  this many hours. Defaults to `2`. The sweep runs hourly, so one
-  skipped or failed run can leave issues unadded; raise it if that matters. `0` removes the limit.
+- `maxIssueAgeHours` (optional): The sweep only adds issues and PRs created
+  within this many hours. Defaults to `2`. The sweep runs hourly, so one
+  skipped or failed run can leave items unadded; raise it if that matters. `0` removes the limit.
 
 This action has no outputs. Results are logged, with a summary notice at the
 end, and a job summary table counts changes by repo, action, and result.
+Issue and PR adds are counted on separate rows.
 
 Run logs and summaries are public in a public repo, so private repos are
 never named: log lines show `(private repos) #<number>`, and the summary

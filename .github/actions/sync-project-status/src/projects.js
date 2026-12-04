@@ -71,7 +71,8 @@ const ISSUE_STATUSES_QUERY = `
   }`;
 
 // Fetches a project's Status field and all non-archived issue/PR items with
-// their current Status value and when it was last set. Items from repos
+// their current Status value and when it was last set. PR items are fetched
+// for membership checks only; their Status is never written. Items from repos
 // outside the org are dropped so the sync never writes to them. Archived
 // items are excluded from the sync but their content IDs are kept in
 // archivedContentIds so membership checks don't re-add them.
@@ -106,7 +107,7 @@ async function applyChange(github, change) {
   });
 }
 
-// Adds an issue to a project and returns the new item's ID.
+// Adds an issue or PR to a project and returns the new item's ID.
 async function addItem(github, projectId, contentId) {
   const result = await github.graphql(ADD_ITEM_MUTATION, { projectId, contentId });
   return result.addProjectV2ItemById.item.id;
