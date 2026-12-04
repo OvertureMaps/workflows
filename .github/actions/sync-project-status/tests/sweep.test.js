@@ -50,7 +50,8 @@ test('sweep adds issues missing from the sweep project with Triage', () => {
     projects: [project(84, [item('I1', 'Backlog')])],
   });
   assert.equal(adds.length, 1);
-  assert.equal(adds[0].issueId, 'I2');
+  assert.equal(adds[0].contentId, 'I2');
+  assert.equal(adds[0].type, 'Issue');
   assert.deepEqual(adds[0].triage, { fieldId: 'F84', optionId: 'opt-triage' });
 });
 
@@ -120,6 +121,50 @@ test('applyPlanToSnapshot applies adds and Triage in memory without mutating inp
   assert.equal(snap.items[0].fieldValueByName.name, 'Triage');
   assert.equal(snap.items[1].content.id, 'I2');
   assert.equal(snap.items[1].fieldValueByName.name, 'Triage');
+});
+
+test('sweep adds missing PRs with a blank Status and never triages them', () => {
+  const { adds, triages } = sweep({
+    issues: [issue('I1')],
+    pullRequests: [issue('PR1'), issue('PR2')],
+    projects: [project(84, [item('PR2', null, { __typename: 'PullRequest' })])],
+  });
+  assert.deepEqual(
+    adds.map((a) => [a.contentId, a.type, a.triage]),
+    [
+      ['I1', 'Issue', { fieldId: 'F84', optionId: 'opt-triage' }],
+      ['PR1', 'PullRequest', null],
+    ]
+  );
+  assert.equal(triages.length, 0);
+});
+
+test('sweep does not re-add PRs whose project item is archived', () => {
+  const target = project(84, []);
+  target.archivedContentIds = new Set(['PR1']);
+  const { adds } = sweep({ pullRequests: [issue('PR1')], projects: [target] });
+  assert.equal(adds.length, 0);
+});
+
+test('applyPlanToSnapshot keeps the PR type and leaves its Status blank', () => {
+  const p84 = project(84, []);
+  const plan = sweep({ pullRequests: [issue('PR1')], projects: [p84] });
+  const [snap] = applyPlanToSnapshot([p84], plan);
+  assert.equal(snap.items[0].content.__typename, 'PullRequest');
+  assert.equal(snap.items[0].fieldValueByName, null);
+});
+
+test('sync never writes Status on a pull request in multiple projects', () => {
+  const pr = (status, updatedAt) => {
+    const i = item('PR1', status, { __typename: 'PullRequest' });
+    i.fieldValueByName.updatedAt = updatedAt;
+    return i;
+  };
+  const { changes, skipped } = buildPlan([
+    project(84, [pr('Backlog', '2026-01-01T00:00:00Z')]),
+    project(54, [pr('Triage', '2026-02-01T00:00:00Z')]),
+  ]);
+  assert.equal(changes.length + skipped.length, 0);
 });
 
 test('sweep reports triage projects with no Triage option', () => {

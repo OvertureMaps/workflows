@@ -1,9 +1,10 @@
-// Entry point: sweep org issues into the projects (add + default Triage),
-// then fetch projects, plan the status sync, apply (or log, in dry-run).
+// Entry point: sweep org issues and PRs into the sweep project (add, and
+// default issue Triage), then fetch projects, plan the status sync, apply (or
+// log, in dry-run).
 'use strict';
 
 const { fetchProject, applyChange, addItem, hasAnyStatus } = require('./projects.js');
-const { fetchInScopeRepos, fetchOpenIssues } = require('./org.js');
+const { fetchInScopeRepos, fetchOpenIssues, fetchOpenPullRequests } = require('./org.js');
 const { buildPlan } = require('./plan.js');
 const { planSweep, applyPlanToSnapshot } = require('./sweep.js');
 const { logger, errorDetail, buildSummary, colorStatus } = require('./report.js');
@@ -12,8 +13,9 @@ async function loadProjects(github, org, projectNumbers) {
   return Promise.all(projectNumbers.map((n) => fetchProject(github, org, n)));
 }
 
-// Adds missing issues to the sweep project and defaults blank Statuses to
-// Triage. Failures are logged per item so one bad issue doesn't stop the run.
+// Adds missing issues (and PRs, when sweepPullRequests) to the sweep project
+// and defaults blank issue Statuses to Triage. PRs are never given a Status.
+// Failures are logged per item so one bad item doesn't stop the run.
 // Returns { written, outcomes, snapshot } for the follow-up sync and the job
 // summary. In dry-run mode, snapshot is the projects with the planned changes
 // applied in memory, so the sync preview matches what a live run would see.
@@ -27,6 +29,7 @@ async function runSweep({
   sweepProject,
   triageProjects,
   maxIssueAgeHours,
+  sweepPullRequests,
   dryRun,
 }) {
   const log = logger(core);
@@ -34,23 +37,41 @@ async function runSweep({
   const record = (item, action, result) =>
     outcomes.push({ repo: item.repo, isPrivate: item.isPrivate, action, result });
   const pending = dryRun ? 'would apply' : 'applied';
+  const addAction = (add) => (add.type === 'PullRequest' ? 'add PR to project' : 'add issue to project');
 
   const repos = await fetchInScopeRepos(github, org, excludeProperty);
   const issues = [];
-  for (const repo of repos.filter((r) => r.hasOpenIssues)) {
-    try {
-      issues.push(...(await fetchOpenIssues(github, org, repo, { maxAgeHours: maxIssueAgeHours })));
-    } catch (err) {
-      core.warning(
-        `${repo.isPrivate ? 'A private repo' : repo.nameWithOwner}: failed to list open issues: ` +
-          errorDetail(err, repo.isPrivate)
-      );
+  const pullRequests = [];
+  const listings = [
+    { kind: 'issues', into: issues, fetch: fetchOpenIssues, applies: (r) => r.hasOpenIssues },
+    {
+      kind: 'PRs',
+      into: pullRequests,
+      fetch: fetchOpenPullRequests,
+      applies: (r) => sweepPullRequests && r.hasOpenIssuesOrPullRequests,
+    },
+  ];
+  for (const repo of repos) {
+    for (const { kind, into, fetch, applies } of listings) {
+      if (!applies(repo)) continue;
+      try {
+        into.push(...(await fetch(github, org, repo, { maxAgeHours: maxIssueAgeHours })));
+      } catch (err) {
+        core.warning(
+          `${repo.isPrivate ? 'A private repo' : repo.nameWithOwner}: failed to list open ${kind}: ` +
+            errorDetail(err, repo.isPrivate)
+        );
+      }
     }
   }
-  core.info(`Sweep: ${repos.length} in-scope repos, ${issues.length} open issues`);
+  core.info(
+    `Sweep: ${repos.length} in-scope repos, ${issues.length} open issues` +
+      `${sweepPullRequests ? `, ${pullRequests.length} open PRs` : ''}`
+  );
 
   const plan = planSweep({
     issues,
+    pullRequests,
     inScopeRepos: new Set(repos.map((r) => r.nameWithOwner)),
     projects,
     sweepProject,
@@ -67,17 +88,17 @@ async function runSweep({
   for (const add of adds) {
     log.info(add, `${dryRun ? 'would add' : 'adding'} to "${add.projectTitle}"${add.triage ? ` as ${colorStatus('Triage')}` : ''}`);
     if (dryRun) {
-      record(add, 'add to project', pending);
+      record(add, addAction(add), pending);
       continue;
     }
     let added = false;
     try {
-      const itemId = await addItem(github, add.projectId, add.issueId);
+      const itemId = await addItem(github, add.projectId, add.contentId);
       added = true;
       written++;
-      record(add, 'add to project', pending);
+      record(add, addAction(add), pending);
       if (add.triage) {
-        if (await hasAnyStatus(github, add.issueId, projectNumbers)) {
+        if (await hasAnyStatus(github, add.contentId, projectNumbers)) {
           log.info(add, 'Status set since fetch, leaving unchanged.');
           record(add, 'set Triage', 'unchanged');
         } else {
@@ -86,7 +107,7 @@ async function runSweep({
         }
       }
     } catch (err) {
-      record(add, added ? 'set Triage' : 'add to project', 'failed');
+      record(add, added ? 'set Triage' : addAction(add), 'failed');
       log.warning(
         add,
         `failed to ${added ? 'set Triage for' : 'add'} "${add.projectTitle}": ${errorDetail(err, add.isPrivate)}`
@@ -116,8 +137,9 @@ async function runSweep({
   }
 
   const failed = outcomes.filter((o) => o.result === 'failed').length;
+  const prAdds = adds.filter((a) => a.type === 'PullRequest').length;
   core.notice(
-    `Sweep: ${adds.length} to add, ${triages.length} to set Triage` +
+    `Sweep: ${adds.length - prAdds} issues and ${prAdds} PRs to add, ${triages.length} to set Triage` +
       `${dryRun ? ' (dry run, nothing applied)' : `, ${written} written, ${failed} failed`}.`
   );
   return { written, outcomes, snapshot: dryRun ? applyPlanToSnapshot(projects, plan) : null };
@@ -133,6 +155,7 @@ module.exports = async function run({
   sweepProject,
   triageProjects,
   maxIssueAgeHours = 0,
+  sweepPullRequests = true,
 }) {
   if (!projectNumbers.includes(sweepProject) || triageProjects.some((n) => !projectNumbers.includes(n))) {
     core.setFailed('sweepProject and triageProjects must be listed in projectNumbers.');
@@ -159,6 +182,7 @@ module.exports = async function run({
     sweepProject,
     triageProjects,
     maxIssueAgeHours,
+    sweepPullRequests,
     dryRun,
   });
   if (written > 0) projects = await loadProjects(github, org, projectNumbers);

@@ -41,11 +41,13 @@ function pickSource(entries) {
 // Computes the changes needed to sync statuses across projects.
 // Returns { changes, skipped } where changes are ready to apply and skipped
 // are mismatches with no matching Status option in the target project.
+// Pull requests are skipped: their Status is never written.
 function buildPlan(projects) {
   const changes = [];
   const skipped = [];
 
   for (const { content, items } of groupByContent(projects).values()) {
+    if (content.__typename === 'PullRequest') continue;
     if (items.length < 2) continue;
 
     const source = pickSource(items);

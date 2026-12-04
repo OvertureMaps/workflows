@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fetchInScopeRepos, fetchOpenIssues } = require('../src/org.js');
+const { fetchInScopeRepos, fetchOpenIssues, fetchOpenPullRequests } = require('../src/org.js');
 const { fetchProject, applyChange, addItem, hasAnyStatus } = require('../src/projects.js');
 
 function fakeGithub({ schemaError, values = [], repos = [], graphql } = {}) {
@@ -87,13 +87,47 @@ test('fetchInScopeRepos marks repos without open issues or with issues disabled'
   });
   const result = await fetchInScopeRepos(github, 'o', 'p');
   assert.deepEqual(
-    result.map((r) => [r.name, r.hasOpenIssues]),
+    result.map((r) => [r.name, r.hasOpenIssues, r.hasOpenIssuesOrPullRequests]),
     [
-      ['busy', true],
-      ['quiet', false],
-      ['no-issues', false],
+      ['busy', true, true],
+      ['quiet', false, false],
+      ['no-issues', false, true],
     ]
   );
+});
+
+test('fetchOpenPullRequests pages newest first and stops at the age cutoff', async () => {
+  const now = Date.parse('2026-12-03T12:00:00Z');
+  const pages = [
+    {
+      pageInfo: { hasNextPage: true, endCursor: 'c1' },
+      nodes: [{ id: 'PR1', number: 1, createdAt: '2026-12-03T11:30:00Z' }],
+    },
+    {
+      pageInfo: { hasNextPage: true, endCursor: 'c2' },
+      nodes: [
+        { id: 'PR2', number: 2, createdAt: '2026-12-03T11:00:00Z' },
+        { id: 'PR3', number: 3, createdAt: '2026-12-01T11:00:00Z' },
+      ],
+    },
+    { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+  ];
+  const github = fakeGithub({
+    graphql: () => ({ repository: { pullRequests: pages.shift() } }),
+  });
+  const repo = { name: 'r', nameWithOwner: 'o/r', isPrivate: true };
+  const prs = await fetchOpenPullRequests(github, 'o', repo, { maxAgeHours: 2, now });
+  assert.deepEqual(prs, [
+    { id: 'PR1', number: 1, repo: 'o/r', isPrivate: true },
+    { id: 'PR2', number: 2, repo: 'o/r', isPrivate: true },
+  ]);
+  assert.deepEqual(
+    github.calls.graphql.map((c) => c.vars.cursor),
+    [null, 'c1']
+  );
+  const { query } = github.calls.graphql[0];
+  assert.match(query, /pullRequests\(states: OPEN, first: 100, after: \$cursor,/);
+  assert.match(query, /orderBy: \{ field: CREATED_AT, direction: DESC \}/);
 });
 
 test('fetchOpenIssues pages until hasNextPage is false', async () => {

@@ -18,7 +18,7 @@ function content(id, repo = 'o/in-scope', isPrivate = false) {
 }
 
 // In-memory org: projects keyed by number, each with items; records mutations.
-function fakeOrg({ projects, repos, issuesByRepo, liveStatus = {}, failAdd = [] }) {
+function fakeOrg({ projects, repos, issuesByRepo, prsByRepo = {}, liveStatus = {}, failAdd = [] }) {
   const mutations = [];
   let fetches = 0;
   const github = {
@@ -46,6 +46,13 @@ function fakeOrg({ projects, repos, issuesByRepo, liveStatus = {}, failAdd = [] 
         return {
           repository: {
             issues: { pageInfo: { hasNextPage: false }, nodes: issuesByRepo[vars.name] ?? [] },
+          },
+        };
+      }
+      if (query.includes('pullRequests(states: OPEN')) {
+        return {
+          repository: {
+            pullRequests: { pageInfo: { hasNextPage: false }, nodes: prsByRepo[vars.name] ?? [] },
           },
         };
       }
@@ -150,7 +157,7 @@ test('run writes a job summary counted by repo, action, and result', async () =>
   const core = fakeCore();
   await run(args(baseOrg(), core));
   assert.equal(core.log.summary.length, 1);
-  assert.match(core.log.summary[0], /\| o\/in-scope \| add to project \| applied \| 1 \|/);
+  assert.match(core.log.summary[0], /\| o\/in-scope \| add issue to project \| applied \| 1 \|/);
   assert.match(core.log.summary[0], /\| o\/in-scope \| set Triage \| applied \| 2 \|/);
 });
 
@@ -164,7 +171,48 @@ test('run labels summary results as would apply in dry-run mode', async () => {
 test('run adds Triage for an issue added to the project and counts a failed add', async () => {
   const core = fakeCore();
   await run(args(baseOrg({ failAdd: ['I-new'] }), core));
-  assert.match(core.log.summary[0], /\| add to project \| failed \| 1 \|/);
+  assert.match(core.log.summary[0], /\| add issue to project \| failed \| 1 \|/);
+});
+
+test('run adds open PRs without Status and counts them separately from issues', async () => {
+  const org = baseOrg({ prsByRepo: { 'in-scope': [{ id: 'PR-new', number: 3 }] } });
+  const core = fakeCore();
+  await run(args(org, core));
+  assert.ok(org.mutations.some((m) => m.type === 'add' && m.contentId === 'PR-new'));
+  assert.ok(!org.mutations.some((m) => m.type === 'status' && m.itemId === 'new-PR-new'));
+  assert.match(core.log.summary[0], /\| o\/in-scope \| add PR to project \| applied \| 1 \|/);
+  assert.match(core.log.summary[0], /\| o\/in-scope \| add issue to project \| applied \| 1 \|/);
+  assert.ok(core.log.notice.some((m) => m.includes('1 issues and 1 PRs to add')));
+});
+
+test('run sweeps PRs from repos with no open issues', async () => {
+  const org = baseOrg({
+    repos: [{ ...repo('prs-only'), has_issues: false }],
+    issuesByRepo: {},
+    prsByRepo: { 'prs-only': [{ id: 'PR-only', number: 4 }] },
+  });
+  await run(args(org, fakeCore()));
+  assert.ok(org.mutations.some((m) => m.type === 'add' && m.contentId === 'PR-only'));
+});
+
+test('run sweeps issues only when sweepPullRequests is false', async () => {
+  const org = baseOrg({ prsByRepo: { 'in-scope': [{ id: 'PR-new', number: 3 }] } });
+  await run(args(org, fakeCore(), { sweepPullRequests: false }));
+  assert.ok(!org.mutations.some((m) => m.contentId === 'PR-new'));
+  assert.ok(org.mutations.some((m) => m.contentId === 'I-new'));
+});
+
+test('run never names private repos when adding PRs', async () => {
+  const org = baseOrg({
+    repos: [repo('secret-repo', true)],
+    issuesByRepo: {},
+    prsByRepo: { 'secret-repo': [{ id: 'PR-s', number: 9 }] },
+  });
+  const core = fakeCore();
+  await run(args(org, core));
+  const visible = [...core.log.info, ...core.log.notice, ...core.log.summary].join('\n');
+  assert.ok(!visible.includes('secret-repo'));
+  assert.match(core.log.summary[0], /\| \(private repos\) \| add PR to project \| applied \| 1 \|/);
 });
 
 test('run adds missing issues as Triage and defaults blank Status', async () => {

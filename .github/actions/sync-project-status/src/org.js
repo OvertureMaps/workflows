@@ -1,16 +1,18 @@
 // REST/GraphQL access for the org-wide sweep: which repos are in scope and
-// what open issues they hold. Planning logic is in sweep.js.
+// what open issues and PRs they hold. Planning logic is in sweep.js.
 'use strict';
 
-const ISSUES_QUERY = `
+const openQuery = (connection) => `
   query($owner: String!, $name: String!, $cursor: String) {
     repository(owner: $owner, name: $name) {
-      issues(states: OPEN, first: 100, after: $cursor, orderBy: { field: CREATED_AT, direction: DESC }) {
+      ${connection}(states: OPEN, first: 100, after: $cursor, orderBy: { field: CREATED_AT, direction: DESC }) {
         pageInfo { hasNextPage endCursor }
         nodes { id number createdAt }
       }
     }
   }`;
+const ISSUES_QUERY = openQuery('issues');
+const PULL_REQUESTS_QUERY = openQuery('pullRequests');
 
 // Returns non-archived repos that are not marked excluded by the org custom
 // property. Throws when the property definition is missing, so a typo or an
@@ -45,28 +47,30 @@ async function fetchInScopeRepos(github, org, excludeProperty) {
       name: r.name,
       nameWithOwner: r.full_name,
       isPrivate: r.private !== false,
-      // open_issues_count includes PRs, so 0 safely means no open issues.
+      // open_issues_count includes PRs, so 0 safely means no open issues
+      // and no open PRs.
       hasOpenIssues: r.has_issues && r.open_issues_count > 0,
+      hasOpenIssuesOrPullRequests: r.open_issues_count > 0,
     }));
 }
 
-// Fetches open issues for one repo, paging so the org-wide search cap never applies.
-// Issues arrive newest first, so a positive maxAgeHours stops paging at the
-// first issue created before the cutoff. 0 means no age limit.
-async function fetchOpenIssues(github, org, repo, { maxAgeHours = 0, now = Date.now() } = {}) {
+// Pages one repo's open issues or PRs, newest first, so the org-wide search
+// cap never applies. A positive maxAgeHours stops paging at the first node
+// created before the cutoff. 0 means no age limit.
+async function fetchOpen(github, org, repo, query, connection, { maxAgeHours = 0, now = Date.now() } = {}) {
   const cutoff = maxAgeHours > 0 ? now - maxAgeHours * 3600 * 1000 : null;
-  const issues = [];
+  const nodes = [];
   let cursor = null;
   do {
-    const result = await github.graphql(ISSUES_QUERY, { owner: org, name: repo.name, cursor });
-    const page = result.repository.issues;
+    const result = await github.graphql(query, { owner: org, name: repo.name, cursor });
+    const page = result.repository[connection];
     let reachedCutoff = false;
     for (const n of page.nodes) {
       if (cutoff !== null && Date.parse(n.createdAt) < cutoff) {
         reachedCutoff = true;
         break;
       }
-      issues.push({
+      nodes.push({
         id: n.id,
         number: n.number,
         repo: repo.nameWithOwner,
@@ -75,7 +79,18 @@ async function fetchOpenIssues(github, org, repo, { maxAgeHours = 0, now = Date.
     }
     cursor = !reachedCutoff && page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
   } while (cursor);
-  return issues;
+  return nodes;
 }
 
-module.exports = { fetchInScopeRepos, fetchOpenIssues };
+// Fetches open issues for one repo. See fetchOpen for options.
+function fetchOpenIssues(github, org, repo, options) {
+  return fetchOpen(github, org, repo, ISSUES_QUERY, 'issues', options);
+}
+
+// Fetches open PRs (drafts and bot-authored included) for one repo. See
+// fetchOpen for options; the age limit applies to PR creation time.
+function fetchOpenPullRequests(github, org, repo, options) {
+  return fetchOpen(github, org, repo, PULL_REQUESTS_QUERY, 'pullRequests', options);
+}
+
+module.exports = { fetchInScopeRepos, fetchOpenIssues, fetchOpenPullRequests };
