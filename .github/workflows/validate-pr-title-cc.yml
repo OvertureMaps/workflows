@@ -58,7 +58,7 @@ jobs:
       # GitHub API for PR commits/metadata.
       contents: read
       pull-requests: read # PR-commits/metadata lookups for the Dependabot title gate
-    uses: lfit/releng-reusable-workflows/.github/workflows/reuse-semantic-pull-request.yaml@fc3aea6f1ec56737c3cdd8fe1c46cbbb7209394b # v0.11.1
+    uses: lfit/releng-reusable-workflows/.github/workflows/reuse-semantic-pull-request.yaml@7160acea1ed87afafe3f863f27f6bfd374e9ce19 # v0.12.0
     with:
       # Overture's Conventional Commits type vocabulary: the full commitizen
       # default set (lowercase, matching our existing PR title convention;
