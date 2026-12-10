@@ -98,16 +98,19 @@ async function graphqlWithRetry(github, query, variables, attempts = RETRY.attem
 // in that case, with the unreadable node set to null.
 function unreadableItemErrors(err) {
   const items = err.data?.organization?.projectV2?.items;
-  if (!items?.pageInfo || !Array.isArray(err.errors) || err.errors.length === 0) return null;
-  const onItemNode = (e) =>
+  if (!items?.pageInfo || !Array.isArray(items.nodes) || !Array.isArray(err.errors) || err.errors.length === 0) {
+    return null;
+  }
+  const onNullItemNode = (e) =>
     e.type === 'INTERNAL' &&
     e.path?.length >= 5 &&
     e.path[0] === 'organization' &&
     e.path[1] === 'projectV2' &&
     e.path[2] === 'items' &&
     e.path[3] === 'nodes' &&
-    typeof e.path[4] === 'number';
-  return err.errors.every(onItemNode) ? err.errors : null;
+    typeof e.path[4] === 'number' &&
+    items.nodes[e.path[4]] === null;
+  return err.errors.every(onNullItemNode) ? err.errors : null;
 }
 
 // Reads one page. An item-level failure keeps the page's other items and
