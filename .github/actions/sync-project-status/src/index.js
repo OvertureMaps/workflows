@@ -24,6 +24,14 @@ async function loadProjects(github, core, org, projectNumbers) {
     core.setFailed('Could not read every project. Skipped the rest of this run.');
     return null;
   }
+  for (const p of loaded) {
+    if (p.skipped.length > 0) {
+      core.warning(
+        `Project #${p.number}: skipped ${p.skipped.length} item(s) the app could not read. ` +
+          `Their Status is not synced this run.`
+      );
+    }
+  }
   return loaded;
 }
 

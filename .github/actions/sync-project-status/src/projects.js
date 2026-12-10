@@ -93,23 +93,54 @@ async function graphqlWithRetry(github, query, variables, attempts = RETRY.attem
   }
 }
 
+// Returns the errors for items the app can't read, or null when the failure
+// is not limited to item nodes. GraphQL still returns the rest of the page
+// in that case, with the unreadable node set to null.
+function unreadableItemErrors(err) {
+  const items = err.data?.organization?.projectV2?.items;
+  if (!items?.pageInfo || !Array.isArray(err.errors) || err.errors.length === 0) return null;
+  const onItemNode = (e) =>
+    e.type === 'INTERNAL' &&
+    e.path?.length >= 5 &&
+    e.path[0] === 'organization' &&
+    e.path[1] === 'projectV2' &&
+    e.path[2] === 'items' &&
+    e.path[3] === 'nodes' &&
+    typeof e.path[4] === 'number';
+  return err.errors.every(onItemNode) ? err.errors : null;
+}
+
+// Reads one page. An item-level failure keeps the page's other items and
+// reports the skipped ones; any other failure is thrown.
+async function readPage(github, org, number, cursor) {
+  try {
+    return { page: await graphqlWithRetry(github, PROJECT_QUERY, { org, number, cursor }), skipped: [] };
+  } catch (err) {
+    const errors = unreadableItemErrors(err);
+    if (!errors) throw err;
+    return { page: err.data, skipped: errors };
+  }
+}
+
 // Fetches a project's Status field and all non-archived issue/PR items with
 // their current Status value and when it was last set. PR items are fetched
 // for membership checks only; their Status is never written. Items from repos
 // outside the org are dropped so the sync never writes to them. Archived
 // items are excluded from the sync but their content IDs are kept in
-// archivedContentIds so membership checks don't re-add them.
+// archivedContentIds so membership checks don't re-add them. Items the app
+// can't read are left out and listed in skipped.
 async function fetchProject(github, org, number) {
   const prefix = `${org.toLowerCase()}/`;
   const inOrg = (n) => n.content.repository.nameWithOwner.toLowerCase().startsWith(prefix);
-  const project = { number, items: [], archivedContentIds: new Set() };
+  const project = { number, items: [], archivedContentIds: new Set(), skipped: [] };
   let cursor = null;
   do {
-    const result = await graphqlWithRetry(github, PROJECT_QUERY, { org, number, cursor });
-    const p = result.organization.projectV2;
+    const { page, skipped } = await readPage(github, org, number, cursor);
+    const p = page.organization.projectV2;
     project.id = p.id;
     project.title = p.title;
     project.statusField = p.field;
+    project.skipped.push(...skipped);
     for (const n of p.items.nodes) {
       if (!n || !n.content?.id || !inOrg(n)) continue;
       if (n.isArchived) project.archivedContentIds.add(n.content.id);
@@ -119,6 +150,7 @@ async function fetchProject(github, org, number) {
   } while (cursor);
   return project;
 }
+
 
 // Applies a single planned status change. Pass retry: false for a write the
 // caller guards with a read: a retry runs after a backoff and would skip that
