@@ -7,10 +7,24 @@ const { fetchProject, applyChange, addItem, hasAnyStatus } = require('./projects
 const { fetchInScopeRepos, fetchOpenIssues, fetchOpenPullRequests } = require('./org.js');
 const { buildPlan } = require('./plan.js');
 const { planSweep, applyPlanToSnapshot } = require('./sweep.js');
-const { logger, errorDetail, buildSummary, colorStatus } = require('./report.js');
+const { logger, errorDetail, errorKind, buildSummary, colorStatus } = require('./report.js');
 
-async function loadProjects(github, org, projectNumbers) {
-  return Promise.all(projectNumbers.map((n) => fetchProject(github, org, n)));
+// Returns the projects, or null when any one can't be read. A partial read
+// would plan from incomplete items, so the caller stops instead of writing.
+async function loadProjects(github, core, org, projectNumbers) {
+  const loaded = await Promise.all(
+    projectNumbers.map((n) =>
+      fetchProject(github, org, n).catch((err) => {
+        core.error(`Project #${n}: could not read items (${errorKind(err)}).`);
+        return null;
+      })
+    )
+  );
+  if (loaded.includes(null)) {
+    core.setFailed('Could not read every project. Skipped the rest of this run.');
+    return null;
+  }
+  return loaded;
 }
 
 // Adds missing issues (and PRs, when sweepPullRequests) to the sweep project
@@ -102,7 +116,7 @@ async function runSweep({
           log.info(add, 'Status set since fetch, leaving unchanged.');
           record(add, 'set Triage', 'unchanged');
         } else {
-          await applyChange(github, { projectId: add.projectId, itemId, ...add.triage });
+          await applyChange(github, { projectId: add.projectId, itemId, ...add.triage }, { retry: false });
           record(add, 'set Triage', pending);
         }
       }
@@ -127,7 +141,7 @@ async function runSweep({
         record(t, 'set Triage', 'unchanged');
         continue;
       }
-      await applyChange(github, t);
+      await applyChange(github, t, { retry: false });
       written++;
       record(t, 'set Triage', pending);
     } catch (err) {
@@ -162,7 +176,8 @@ module.exports = async function run({
     return;
   }
 
-  let projects = await loadProjects(github, org, projectNumbers);
+  let projects = await loadProjects(github, core, org, projectNumbers);
+  if (!projects) return;
 
   for (const p of projects) {
     if (!p.statusField?.options?.length) {
@@ -185,8 +200,9 @@ module.exports = async function run({
     sweepPullRequests,
     dryRun,
   });
-  if (written > 0) projects = await loadProjects(github, org, projectNumbers);
+  if (written > 0) projects = await loadProjects(github, core, org, projectNumbers);
   else if (snapshot) projects = snapshot;
+  if (!projects) return;
 
   const log = logger(core);
   const { changes, skipped } = buildPlan(projects);
@@ -196,6 +212,7 @@ module.exports = async function run({
     outcomes.push({ repo: s.repo, isPrivate: s.isPrivate, action: 'sync Status', result: 'skipped (no matching option)' });
   }
 
+  let syncFailed = 0;
   for (const change of changes) {
     const action = dryRun ? 'would set' : 'setting';
     log.info(
@@ -204,22 +221,26 @@ module.exports = async function run({
         `${colorStatus(change.currentStatus)} -> ${colorStatus(change.newStatus)} ` +
         `(source: "${change.sourceTitle}")`
     );
+    let result = dryRun ? 'would apply' : 'applied';
     if (!dryRun) {
-      await applyChange(github, change);
+      try {
+        await applyChange(github, change);
+      } catch (err) {
+        result = 'failed';
+        syncFailed++;
+        log.warning(change, `failed to set "${change.projectTitle}" status: ${errorKind(err)}`);
+      }
     }
-    outcomes.push({
-      repo: change.repo,
-      isPrivate: change.isPrivate,
-      action: 'sync Status',
-      result: dryRun ? 'would apply' : 'applied',
-    });
+    outcomes.push({ repo: change.repo, isPrivate: change.isPrivate, action: 'sync Status', result });
   }
 
+  const synced = changes.length - syncFailed;
   core.notice(
     `Done: ${changes.length + skipped.length} mismatches found, ` +
-      `${changes.length} ${dryRun ? 'would be ' : ''}synced, ` +
-      `${skipped.length} skipped (no matching option).`
+      `${synced} ${dryRun ? 'would be ' : ''}synced, ` +
+      `${skipped.length} skipped (no matching option), ${syncFailed} failed.`
   );
 
   await core.summary.addRaw(buildSummary(outcomes, { dryRun })).write();
+  if (syncFailed > 0) core.setFailed(`${syncFailed} status changes failed. See the warnings above.`);
 };

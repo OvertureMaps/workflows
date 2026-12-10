@@ -3,7 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const run = require('../src/index.js');
+const { RETRY } = require('../src/projects.js');
 
+RETRY.baseDelayMs = 0;
+
+const READY = { id: 'opt-ready', name: 'Ready' };
 const TRIAGE = { id: 'opt-triage', name: 'Triage' };
 const BACKLOG = { id: 'opt-backlog', name: 'Backlog' };
 
@@ -18,7 +22,7 @@ function content(id, repo = 'o/in-scope', isPrivate = false) {
 }
 
 // In-memory org: projects keyed by number, each with items; records mutations.
-function fakeOrg({ projects, repos, issuesByRepo, prsByRepo = {}, liveStatus = {}, failAdd = [] }) {
+function fakeOrg({ projects, repos, issuesByRepo, prsByRepo = {}, liveStatus = {}, failAdd = [], failStatus = [] }) {
   const mutations = [];
   let fetches = 0;
   const github = {
@@ -36,6 +40,7 @@ function fakeOrg({ projects, repos, issuesByRepo, prsByRepo = {}, liveStatus = {
         return { addProjectV2ItemById: { item: { id: `new-${vars.contentId}` } } };
       }
       if (query.includes('updateProjectV2ItemFieldValue')) {
+        if (failStatus.includes(vars.itemId)) throw new Error(`Could not update item in 'o/secret-repo'`);
         mutations.push({ type: 'status', ...vars });
         return {};
       }
@@ -74,11 +79,12 @@ function fakeOrg({ projects, repos, issuesByRepo, prsByRepo = {}, liveStatus = {
 }
 
 function fakeCore() {
-  const log = { info: [], warning: [], notice: [], failed: [], debug: [], summary: [] };
+  const log = { info: [], warning: [], error: [], notice: [], failed: [], debug: [], summary: [] };
   return {
     log,
     info: (m) => log.info.push(m),
     warning: (m) => log.warning.push(m),
+    error: (m) => log.error.push(m),
     notice: (m) => log.notice.push(m),
     debug: (m) => log.debug.push(m),
     setFailed: (m) => log.failed.push(m),
@@ -350,6 +356,46 @@ test('run fails when a project has no Status options', async () => {
   await run(args(org, core));
   assert.equal(core.log.failed.length, 1);
   assert.equal(org.mutations.length, 0);
+});
+
+test('run stops without writing when a project cannot be read after retries', async () => {
+  const org = baseOrg();
+  const original = org.github.graphql;
+  org.github.graphql = async (query, vars) => {
+    if (query.includes('projectV2(number') && vars.number === 78) {
+      throw Object.assign(new Error('Something went wrong'), { errors: [{ type: 'INTERNAL' }], headers: { 'x-github-request-id': 'REQ-1' } });
+    }
+    return original(query, vars);
+  };
+  const core = fakeCore();
+  await run(args(org, core));
+  assert.equal(org.mutations.length, 0);
+  assert.equal(core.log.failed.length, 1);
+  assert.ok(core.log.error.some((m) => m.includes('Project #78') && m.includes('INTERNAL (request REQ-1)')));
+  assert.equal(core.log.summary.length, 0);
+});
+
+test('run logs a failed status change, keeps going, and fails the run at the end', async () => {
+  const shared = (id, name, updatedAt) => ({
+    id: `item-${id}`,
+    isArchived: false,
+    content: content('I-shared'),
+    fieldValueByName: { name, updatedAt },
+  });
+  const org = baseOrg({
+    projects: {
+      84: { field: field('F84', [TRIAGE, BACKLOG, READY]), items: [shared('84', 'Ready', '2026-02-01T00:00:00Z')] },
+      78: { field: field('F78', [BACKLOG, READY]), items: [shared('78', 'Backlog', '2026-01-01T00:00:00Z')] },
+    },
+    issuesByRepo: {},
+    failStatus: ['item-78'],
+  });
+  const core = fakeCore();
+  await run(args(org, core));
+  assert.ok(core.log.warning.some((m) => m.includes('failed to set "Project 78" status')));
+  assert.match(core.log.summary[0], /\| o\/in-scope \| sync Status \| failed \| 1 \|/);
+  assert.equal(core.log.failed.length, 1);
+  assert.match(core.log.failed[0], /1 status changes failed/);
 });
 
 test('run warns about triage projects without a Triage option', async () => {

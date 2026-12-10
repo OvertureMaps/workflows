@@ -2,7 +2,20 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { label, repoName, buildSummary, colorStatus, errorDetail } = require('../src/report.js');
+const { label, repoName, buildSummary, colorStatus, errorDetail, errorKind } = require('../src/report.js');
+
+test('errorKind reports status, error types, and request ID without the message', () => {
+  const requestId = 'REQ-9';
+  assert.equal(
+    errorKind(Object.assign(new Error("secret 'o/x'"), { status: 502, response: { headers: { 'x-github-request-id': requestId } } })),
+    `HTTP 502 (request ${requestId})`
+  );
+  assert.equal(
+    errorKind(Object.assign(new Error("secret 'o/x'"), { errors: [{ type: 'INTERNAL' }], headers: { 'x-github-request-id': requestId } })),
+    `INTERNAL (request ${requestId})`
+  );
+  assert.equal(errorKind(new Error('plain')), 'Error');
+});
 
 test('label names public repos and hides private ones', () => {
   assert.equal(label({ repo: 'o/pub', number: 3, isPrivate: false }), 'o/pub#3');

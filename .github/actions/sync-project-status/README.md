@@ -48,6 +48,26 @@ Each run has two phases.
 - A mismatch whose status name has no matching option in the target project
   is logged as a warning and skipped
 
+### Failure handling
+
+GitHub's API has outages and transient `INTERNAL` errors. The action handles
+them like this:
+
+- Project reads, live Status checks, item additions, and sync Status writes
+  make up to four total attempts for HTTP 5xx, HTTP 429, and GraphQL `INTERNAL`
+  errors, with 1, 2, and 4 second waits. Other errors fail on the first attempt.
+  Repository issue/PR listings and guarded Triage writes are not retried.
+- If the initial project read fails after retries, the run fails before any
+  writes. If the post-sweep reload fails, the run stops before syncing, but
+  sweep writes may already have happened. Neither case plans a sync from
+  incomplete items. The log names the project and error type, plus the
+  GitHub request ID when available.
+- A failed sync Status change is logged as a warning and the remaining
+  changes continue. The run fails at the end if any sync change failed, and
+  the job summary counts those changes as `failed`. Failed item additions
+  and Triage writes are counted and logged but do not by themselves fail
+  the run.
+
 The GraphQL/IO code lives in `src/projects.js`; the planning logic in
 `src/plan.js` is pure and side-effect free.
 

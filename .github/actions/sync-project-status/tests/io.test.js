@@ -3,7 +3,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { fetchInScopeRepos, fetchOpenIssues, fetchOpenPullRequests } = require('../src/org.js');
-const { fetchProject, applyChange, addItem, hasAnyStatus } = require('../src/projects.js');
+const { fetchProject, applyChange, addItem, hasAnyStatus, RETRY } = require('../src/projects.js');
+
+RETRY.baseDelayMs = 0;
+
+const internalError = () =>
+  Object.assign(new Error('Something went wrong while executing your query'), {
+    errors: [{ type: 'INTERNAL', message: 'Something went wrong' }],
+  });
 
 function fakeGithub({ schemaError, values = [], repos = [], graphql } = {}) {
   const calls = { request: [], paginate: [], graphql: [] };
@@ -239,6 +246,71 @@ test('applyChange passes the planned ids to the mutation', async () => {
     optionId: 'O',
   });
   assert.match(github.calls.graphql[0].query, /updateProjectV2ItemFieldValue/);
+});
+
+test('applyChange retries an INTERNAL GraphQL error until it succeeds', async () => {
+  let calls = 0;
+  const github = fakeGithub({
+    graphql: () => {
+      calls++;
+      if (calls < 3) throw internalError();
+      return {};
+    },
+  });
+  await applyChange(github, { projectId: 'P', itemId: 'I', fieldId: 'F', optionId: 'O' });
+  assert.equal(calls, 3);
+});
+
+test('fetchProject retries a failing page at the same cursor', async () => {
+  let calls = 0;
+  const page = (cursor, hasNextPage, endCursor) => ({
+    organization: {
+      projectV2: {
+        id: 'P',
+        title: 'T',
+        field: { id: 'F', options: [] },
+        items: { pageInfo: { hasNextPage, endCursor }, nodes: [] },
+      },
+    },
+  });
+  const github = fakeGithub({
+    graphql: (query, vars) => {
+      calls++;
+      if (vars.cursor === null) return page(null, true, 'c1');
+      if (calls === 2) throw Object.assign(new Error('bad gateway'), { status: 502 });
+      return page('c1', false, null);
+    },
+  });
+  await fetchProject(github, 'o', 84);
+  assert.deepEqual(
+    github.calls.graphql.map((c) => c.vars.cursor),
+    [null, 'c1', 'c1']
+  );
+});
+
+test('graphql gives up after RETRY.attempts transient failures', async () => {
+  const github = fakeGithub({ graphql: () => { throw internalError(); } });
+  await assert.rejects(hasAnyStatus(github, 'C', [84]), /Something went wrong/);
+  assert.equal(github.calls.graphql.length, RETRY.attempts);
+});
+
+test('applyChange with retry false makes one attempt', async () => {
+  const github = fakeGithub({ graphql: () => { throw internalError(); } });
+  await assert.rejects(
+    applyChange(github, { projectId: 'P', itemId: 'I', fieldId: 'F', optionId: 'O' }, { retry: false }),
+    /Something went wrong/
+  );
+  assert.equal(github.calls.graphql.length, 1);
+});
+
+test('graphql does not retry failures that will not succeed on retry', async () => {
+  const github = fakeGithub({
+    graphql: () => {
+      throw Object.assign(new Error('Bad credentials'), { status: 401 });
+    },
+  });
+  await assert.rejects(addItem(github, 'P', 'C'), /Bad credentials/);
+  assert.equal(github.calls.graphql.length, 1);
 });
 
 test('addItem returns the new item id', async () => {

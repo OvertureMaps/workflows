@@ -70,6 +70,29 @@ const ISSUE_STATUSES_QUERY = `
     }
   }`;
 
+const RETRY = { attempts: 4, baseDelayMs: 1000 };
+
+// True for failures that can succeed on a later try: GitHub 5xx and 429, and
+// GraphQL INTERNAL errors, which GitHub returns during its own outages.
+function isTransient(err) {
+  if (err.status === 429 || err.status >= 500) return true;
+  return (err.errors ?? []).some((e) => e.type === 'INTERNAL');
+}
+
+// Runs a GraphQL call, retrying transient failures with exponential backoff.
+// Every call here is safe to repeat: reads are pure, and the writes set a
+// field to a fixed value.
+async function graphqlWithRetry(github, query, variables, attempts = RETRY.attempts) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await github.graphql(query, variables);
+    } catch (err) {
+      if (attempt >= attempts || !isTransient(err)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, RETRY.baseDelayMs * 2 ** (attempt - 1)));
+    }
+  }
+}
+
 // Fetches a project's Status field and all non-archived issue/PR items with
 // their current Status value and when it was last set. PR items are fetched
 // for membership checks only; their Status is never written. Items from repos
@@ -82,7 +105,7 @@ async function fetchProject(github, org, number) {
   const project = { number, items: [], archivedContentIds: new Set() };
   let cursor = null;
   do {
-    const result = await github.graphql(PROJECT_QUERY, { org, number, cursor });
+    const result = await graphqlWithRetry(github, PROJECT_QUERY, { org, number, cursor });
     const p = result.organization.projectV2;
     project.id = p.id;
     project.title = p.title;
@@ -97,19 +120,26 @@ async function fetchProject(github, org, number) {
   return project;
 }
 
-// Applies a single planned status change.
-async function applyChange(github, change) {
-  await github.graphql(UPDATE_STATUS_MUTATION, {
-    projectId: change.projectId,
-    itemId: change.itemId,
-    fieldId: change.fieldId,
-    optionId: change.optionId,
-  });
+// Applies a single planned status change. Pass retry: false for a write the
+// caller guards with a read: a retry runs after a backoff and would skip that
+// check. The next run plans the write again instead.
+async function applyChange(github, change, { retry = true } = {}) {
+  await graphqlWithRetry(
+    github,
+    UPDATE_STATUS_MUTATION,
+    {
+      projectId: change.projectId,
+      itemId: change.itemId,
+      fieldId: change.fieldId,
+      optionId: change.optionId,
+    },
+    retry ? RETRY.attempts : 1
+  );
 }
 
 // Adds an issue or PR to a project and returns the new item's ID.
 async function addItem(github, projectId, contentId) {
-  const result = await github.graphql(ADD_ITEM_MUTATION, { projectId, contentId });
+  const result = await graphqlWithRetry(github, ADD_ITEM_MUTATION, { projectId, contentId });
   return result.addProjectV2ItemById.item.id;
 }
 
@@ -117,9 +147,9 @@ async function addItem(github, projectId, contentId) {
 // before a Triage write so a Status set since the projects were fetched, in
 // this project or another, is never overwritten or outranked by Triage.
 async function hasAnyStatus(github, contentId, projectNumbers) {
-  const result = await github.graphql(ISSUE_STATUSES_QUERY, { contentId });
+  const result = await graphqlWithRetry(github, ISSUE_STATUSES_QUERY, { contentId });
   const nodes = result.node?.projectItems?.nodes ?? [];
   return nodes.some((n) => projectNumbers.includes(n.project.number) && n.fieldValueByName?.name);
 }
 
-module.exports = { fetchProject, applyChange, addItem, hasAnyStatus };
+module.exports = { fetchProject, applyChange, addItem, hasAnyStatus, RETRY };
