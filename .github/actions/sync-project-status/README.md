@@ -48,6 +48,22 @@ Each run has two phases.
 - A mismatch whose status name has no matching option in the target project
   is logged as a warning and skipped
 
+### Failure handling
+
+GitHub's API has outages and transient `INTERNAL` errors. The action handles
+them like this:
+
+- A GraphQL call that fails with an HTTP 5xx, an HTTP 429, or an `INTERNAL`
+  error is retried up to four times, with 1, 2, and 4 second waits. Other
+  errors fail on the first attempt.
+- If any project can't be read after retries, the run fails before it writes
+  anything. A partial read would plan changes from incomplete items. The log
+  names the project and the error type, plus the GitHub request ID to quote
+  to GitHub Support.
+- A failed status change is logged as a warning and the run continues with
+  the rest. The run fails at the end if any change failed, and the job summary
+  counts those changes as `failed`.
+
 The GraphQL/IO code lives in `src/projects.js`; the planning logic in
 `src/plan.js` is pure and side-effect free.
 

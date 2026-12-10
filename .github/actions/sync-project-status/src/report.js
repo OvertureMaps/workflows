@@ -30,6 +30,17 @@ function errorDetail(err, isPrivate) {
   return isPrivate === false ? err.message : '(details withheld for private repos)';
 }
 
+// Short description of an API error for logs: the HTTP status or GraphQL error
+// types, plus the request ID for GitHub support. Never the message text, which
+// can quote repo names.
+function errorKind(err) {
+  const requestId = err.headers?.['x-github-request-id'];
+  const suffix = requestId ? ` (request ${requestId})` : '';
+  if (err.status) return `HTTP ${err.status}${suffix}`;
+  const types = [...new Set((err.errors ?? []).map((e) => e.type).filter(Boolean))];
+  return `${types.join(', ') || err.name || 'unknown error'}${suffix}`;
+}
+
 const ANSI = { red: 31, green: 32, yellow: 33, blue: 34, cyan: 36, gray: 90 };
 const STATUS_COLORS = {
   triage: 'yellow',
@@ -72,4 +83,4 @@ function buildSummary(outcomes, { dryRun }) {
   return `${lines.join('\n')}\n`;
 }
 
-module.exports = { repoName, label, logger, errorDetail, buildSummary, colorStatus };
+module.exports = { repoName, label, logger, errorDetail, errorKind, buildSummary, colorStatus };
