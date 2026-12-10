@@ -34,7 +34,7 @@ function errorDetail(err, isPrivate) {
 // types, plus the request ID for GitHub support. Never the message text, which
 // can quote repo names.
 function errorKind(err) {
-  const requestId = err.headers?.['x-github-request-id'];
+  const requestId = (err.headers ?? err.response?.headers)?.['x-github-request-id'];
   const suffix = requestId ? ` (request ${requestId})` : '';
   if (err.status) return `HTTP ${err.status}${suffix}`;
   const types = [...new Set((err.errors ?? []).map((e) => e.type).filter(Boolean))];

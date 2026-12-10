@@ -82,12 +82,12 @@ function isTransient(err) {
 // Runs a GraphQL call, retrying transient failures with exponential backoff.
 // Every call here is safe to repeat: reads are pure, and the writes set a
 // field to a fixed value.
-async function graphqlWithRetry(github, query, variables) {
+async function graphqlWithRetry(github, query, variables, attempts = RETRY.attempts) {
   for (let attempt = 1; ; attempt++) {
     try {
       return await github.graphql(query, variables);
     } catch (err) {
-      if (attempt >= RETRY.attempts || !isTransient(err)) throw err;
+      if (attempt >= attempts || !isTransient(err)) throw err;
       await new Promise((resolve) => setTimeout(resolve, RETRY.baseDelayMs * 2 ** (attempt - 1)));
     }
   }
@@ -120,14 +120,21 @@ async function fetchProject(github, org, number) {
   return project;
 }
 
-// Applies a single planned status change.
-async function applyChange(github, change) {
-  await graphqlWithRetry(github, UPDATE_STATUS_MUTATION, {
-    projectId: change.projectId,
-    itemId: change.itemId,
-    fieldId: change.fieldId,
-    optionId: change.optionId,
-  });
+// Applies a single planned status change. Pass retry: false for a write the
+// caller guards with a read: a retry runs after a backoff and would skip that
+// check. The next run plans the write again instead.
+async function applyChange(github, change, { retry = true } = {}) {
+  await graphqlWithRetry(
+    github,
+    UPDATE_STATUS_MUTATION,
+    {
+      projectId: change.projectId,
+      itemId: change.itemId,
+      fieldId: change.fieldId,
+      optionId: change.optionId,
+    },
+    retry ? RETRY.attempts : 1
+  );
 }
 
 // Adds an issue or PR to a project and returns the new item's ID.

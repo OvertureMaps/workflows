@@ -116,7 +116,7 @@ async function runSweep({
           log.info(add, 'Status set since fetch, leaving unchanged.');
           record(add, 'set Triage', 'unchanged');
         } else {
-          await applyChange(github, { projectId: add.projectId, itemId, ...add.triage });
+          await applyChange(github, { projectId: add.projectId, itemId, ...add.triage }, { retry: false });
           record(add, 'set Triage', pending);
         }
       }
@@ -141,7 +141,7 @@ async function runSweep({
         record(t, 'set Triage', 'unchanged');
         continue;
       }
-      await applyChange(github, t);
+      await applyChange(github, t, { retry: false });
       written++;
       record(t, 'set Triage', pending);
     } catch (err) {
@@ -228,15 +228,16 @@ module.exports = async function run({
       } catch (err) {
         result = 'failed';
         syncFailed++;
-        log.warning(change, `failed to set "${change.projectTitle}" status: ${errorDetail(err, change.isPrivate)}`);
+        log.warning(change, `failed to set "${change.projectTitle}" status: ${errorKind(err)}`);
       }
     }
     outcomes.push({ repo: change.repo, isPrivate: change.isPrivate, action: 'sync Status', result });
   }
 
+  const synced = changes.length - syncFailed;
   core.notice(
     `Done: ${changes.length + skipped.length} mismatches found, ` +
-      `${changes.length} ${dryRun ? 'would be ' : ''}synced, ` +
+      `${synced} ${dryRun ? 'would be ' : ''}synced, ` +
       `${skipped.length} skipped (no matching option), ${syncFailed} failed.`
   );
 

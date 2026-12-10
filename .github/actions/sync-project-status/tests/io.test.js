@@ -294,6 +294,15 @@ test('graphql gives up after RETRY.attempts transient failures', async () => {
   assert.equal(github.calls.graphql.length, RETRY.attempts);
 });
 
+test('applyChange with retry false makes one attempt', async () => {
+  const github = fakeGithub({ graphql: () => { throw internalError(); } });
+  await assert.rejects(
+    applyChange(github, { projectId: 'P', itemId: 'I', fieldId: 'F', optionId: 'O' }, { retry: false }),
+    /Something went wrong/
+  );
+  assert.equal(github.calls.graphql.length, 1);
+});
+
 test('graphql does not retry failures that will not succeed on retry', async () => {
   const github = fakeGithub({
     graphql: () => {
