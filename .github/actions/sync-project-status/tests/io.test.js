@@ -236,6 +236,68 @@ test('fetchProject requests content type and state for the sweep', async () => {
   assert.match(query, /state/);
 });
 
+test('fetchProject keeps the rest of a page when one item is unreadable', async () => {
+  const item = (id) => ({ id, isArchived: false, content: { id: `C-${id}`, repository: { nameWithOwner: 'o/r' } } });
+  const partial = (nodes) =>
+    Object.assign(new Error('Something went wrong'), {
+      errors: [{ type: 'INTERNAL', path: ['organization', 'projectV2', 'items', 'nodes', 1, 'content'] }],
+      data: {
+        organization: {
+          projectV2: {
+            id: 'P',
+            title: 'T',
+            field: { id: 'F', options: [] },
+            items: { pageInfo: { hasNextPage: false, endCursor: null }, nodes },
+          },
+        },
+      },
+    });
+  const github = fakeGithub({ graphql: () => { throw partial([item('a'), null, item('c')]); } });
+  const project = await fetchProject(github, 'o', 84);
+  assert.deepEqual(project.items.map((i) => i.id), ['a', 'c']);
+  assert.equal(project.skipped.length, 1);
+  assert.equal(project.id, 'P');
+});
+
+test('fetchProject still fails when an item node is intact and only its Status failed', async () => {
+  const github = fakeGithub({
+    graphql: () => {
+      throw Object.assign(new Error('Something went wrong'), {
+        errors: [{ type: 'INTERNAL', path: ['organization', 'projectV2', 'items', 'nodes', 1, 'fieldValueByName'] }],
+        data: {
+          organization: {
+            projectV2: {
+              id: 'P',
+              title: 'T',
+              field: { id: 'F', options: [] },
+              items: {
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: [
+                  { id: 'a', isArchived: false, content: { id: 'C-a', repository: { nameWithOwner: 'o/r' } }, fieldValueByName: null },
+                  { id: 'b', isArchived: false, content: { id: 'C-b', repository: { nameWithOwner: 'o/r' } }, fieldValueByName: null },
+                ],
+              },
+            },
+          },
+        },
+      });
+    },
+  });
+  await assert.rejects(fetchProject(github, 'o', 84), /Something went wrong/);
+});
+
+test('fetchProject still fails when the error is not limited to items', async () => {
+  const github = fakeGithub({
+    graphql: () => {
+      throw Object.assign(new Error('Something went wrong'), {
+        errors: [{ type: 'INTERNAL', path: ['organization', 'projectV2', 'field'] }],
+        data: { organization: { projectV2: { id: 'P', items: { pageInfo: {}, nodes: [] } } } },
+      });
+    },
+  });
+  await assert.rejects(fetchProject(github, 'o', 84), /Something went wrong/);
+});
+
 test('applyChange passes the planned ids to the mutation', async () => {
   const github = fakeGithub({ graphql: () => ({}) });
   await applyChange(github, { projectId: 'P', itemId: 'I', fieldId: 'F', optionId: 'O', ref: 'x' });
