@@ -62,7 +62,7 @@ jobs:
 
       # Exports the PEM as env.PROJECT_MANAGER_PEM, masked (incl. multi-line).
       - name: Fetch project-manager PEM from Secrets Manager
-        uses: aws-actions/aws-secretsmanager-get-secrets@e952bd7125c27e5be0060e50955b90a7e5addd99 # v4.0.0
+        uses: aws-actions/aws-secretsmanager-get-secrets@bead814eeb03652a37ff9666716466c9148f14c5 # v4.0.1
         with:
           secret-ids: |
             PROJECT_MANAGER_PEM,${{ env.PROJECT_MANAGER_PEM_SECRET_ID }}
