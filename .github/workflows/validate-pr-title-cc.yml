@@ -58,7 +58,7 @@ jobs:
       # GitHub API for PR commits/metadata.
       contents: read
       pull-requests: read # PR-commits/metadata lookups for the Dependabot title gate
-    uses: lfit/releng-reusable-workflows/.github/workflows/reuse-semantic-pull-request.yaml@a3c4d8f99fe87e0f434b78fec69f34a74098565a # v0.13.0
+    uses: lfit/releng-reusable-workflows/.github/workflows/reuse-semantic-pull-request.yaml@9ac4c7573b04aed4389533c157d6d92c1f789b39 # v0.13.1
     with:
       # Overture's Conventional Commits type vocabulary: the full commitizen
       # default set (lowercase, matching our existing PR title convention;
@@ -91,7 +91,7 @@ jobs:
     steps:
       - name: Post validation failure comment
         if: ${{ needs.validate.result == 'failure' }}
-        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           # needs.validate.result == 'failure' also covers infra failures inside
           # lfit's workflow unrelated to the title itself (e.g. its Dependabot
@@ -120,7 +120,7 @@ jobs:
 
       - name: Delete comment on success
         if: ${{ needs.validate.result == 'success' }}
-        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           header: pr-title-cc-validation-error
           delete: true
